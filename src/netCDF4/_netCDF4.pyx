@@ -562,7 +562,10 @@ shape of fancy temp slice = (3, 3, 36, 71)
 
 ***Special note for scalar variables***: To extract data from a scalar variable
 `v` with no associated dimensions, use `numpy.asarray(v)` or `v[...]`.
-The result will be a numpy scalar array.
+The result will be a numpy scalar array. To write data to a scalar variable,
+use `v[...] = val`, `v[()] = val` or `v.assignValue(val)`. As with numpy
+scalar (0-d) arrays, integer indexing (e.g. `v[0] = val`) is not allowed
+for scalar variables and will raise an `IndexError`.
 
 By default, netcdf4-python returns numpy masked arrays with values equal to the
 `missing_value` or `_FillValue` variable attributes masked for primitive and
@@ -5539,6 +5542,22 @@ cannot be safely cast to variable data type""" % attname
         # is a perfect match for the "start", "count" and "stride"
         # arguments to the nc_put_var() function, and is much more easy
         # to use.
+
+        # scalar variables cannot be assigned to with integer indices
+        # (consistent with numpy 0-d arrays, issue #1531). Use
+        # v[...] = val, v[()] = val or v.assignValue(val) instead.
+        if not self.dimensions:
+            elems = elem if isinstance(elem, tuple) else (elem,)
+            for e in elems:
+                if isinstance(e, (bool, numpy.bool_)):
+                    continue
+                if isinstance(e, (int, numpy.integer)) or \
+                   (isinstance(e, (list, numpy.ndarray)) and
+                    numpy.asarray(e).dtype.kind in 'iu'):
+                    msg = ('cannot use integer indexing to assign to a scalar '
+                           'variable, use v[...] = val, v[()] = val or '
+                           'v.assignValue(val) instead')
+                    raise IndexError(msg)
 
         # if _Encoding is specified for a character variable, convert
         # numpy array of strings to a numpy array of characters with one more
