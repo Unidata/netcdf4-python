@@ -34,10 +34,12 @@ class test_filepath(unittest.TestCase):
             for format in ("NETCDF4", "NETCDF3_CLASSIC"):
                 with self.subTest(format=format):
                     missing_path = parent / "missing" / "data.nc"
-                    with self.assertRaises(FileNotFoundError) as error:
-                        netCDF4.Dataset(missing_path, "w", format=format)
-                    self.assertEqual(error.exception.filename, str(missing_path))
-                    self.assertFalse(missing_path.parent.exists())
+                    for mode in ("w", "x", "a"):
+                        with self.subTest(mode=mode):
+                            with self.assertRaises(FileNotFoundError) as error:
+                                netCDF4.Dataset(missing_path, mode, format=format)
+                            self.assertEqual(error.exception.filename, str(missing_path))
+                            self.assertFalse(missing_path.parent.exists())
 
                     path = parent / f"{format}.nc"
                     with netCDF4.Dataset(path, "w", format=format) as dataset:
