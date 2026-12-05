@@ -127,6 +127,13 @@ jobs:
           create-args: >-
             python=${{ matrix.python-version }} libnetcdf=4.10.1 --channel conda-forge
 
+      # Homebrew lives in /usr/local on Intel runners, and its jpeg-turbo
+      # clashes with the conda-forge libjpeg when delocate repairs the wheel
+      # ("Already planning to copy library with same basename").
+      - name: Remove Homebrew libraries that clash with conda-forge (Intel mac)
+        if: matrix.os == 'macos-15-intel'
+        run: brew uninstall --ignore-dependencies jpeg-turbo || true
+
       - name: Build wheels for Windows/Mac 
         uses: pypa/cibuildwheel@v4.3.5
         env:
