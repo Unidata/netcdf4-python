@@ -132,7 +132,19 @@ Remote [OPeNDAP](http://opendap.org)-hosted datasets can be accessed for
 reading over http if a URL is provided to the `Dataset` constructor instead of a
 filename.  However, this requires that the netCDF library be built with
 OPenDAP support, via the `--enable-dap` configure option (added in
-version 4.0.1).
+version 4.0.1). Given the URL of an OPeNDAP dataset, open it in read-only
+mode and inspect its variables as you would for a local dataset:
+
+```python
+with Dataset(url, "r") as remote:
+    print(list(remote.variables))
+```
+
+If netCDF-C reports `Cookie file cannot be read and written`, check the
+cookie file path in the message. A configured cookie file (for example,
+through `HTTP.COOKIEJAR` in `.ncrc`) needs an existing, writable parent
+directory. This can cause a `NetCDF: Write to read only` error even when
+opening the dataset in read-only mode.
 
 
 ## Groups in a netCDF file
