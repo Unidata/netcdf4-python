@@ -141,10 +141,10 @@ with Dataset(url, "r") as remote:
 ```
 
 If netCDF-C reports `Cookie file cannot be read and written`, check the
-cookie file path in the message. A configured cookie file (for example,
-through `HTTP.COOKIEJAR` in `.ncrc`) needs an existing, writable parent
-directory. This can cause a `NetCDF: Write to read only` error even when
-opening the dataset in read-only mode.
+cookie file path in the message. When `HTTP.COOKIEJAR` in `.ncrc` sets the
+path, create the cookie file's parent directory or choose an existing,
+writable directory. A missing or unwritable parent can cause a
+`NetCDF: Write to read only` error even in read-only mode.
 
 
 ## Groups in a netCDF file
