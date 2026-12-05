@@ -286,6 +286,15 @@ conda install -c conda-forge netCDF4
 
 * To run all the tests, execute `cd test && python run_all.py`.
 
+### Reading HDF4 files
+
+For HDF4 support, build against a netCDF C library compiled with HDF4 enabled.
+Check the installation selected for the Python build with
+`nc-config --has-hdf4`. It should report `yes`. Installing HDF4 headers or
+setting their location in `setup.cfg` does not add HDF4 support to a netCDF C
+library that was already built without it. The netCDF C library can read HDF4
+Scientific Data Sets, a subset of the objects an HDF4 file can contain.
+
 ## Documentation
 See the online [docs](http://unidata.github.io/netcdf4-python) for more details.
 
