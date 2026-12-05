@@ -2399,6 +2399,11 @@ strings.
         netcdf-c 4.6.2 for mode=`w`. To persist the file to disk, the raw
         bytes from the returned buffer can be written into a binary file.
         The Dataset can also be re-opened using this memory buffer.
+        With NETCDF4, the order of variables and groups may change when
+        reopening a dataset created in memory, including after saving the
+        buffer to disk. Look up variables and groups by name if using an
+        in-memory dataset, or create the file directly on disk if you need
+        to preserve creation order.
 
         **`encoding`**: encoding used to encode filename string into bytes.
         Default is None (`sys.getdefaultfileencoding()` is used).
