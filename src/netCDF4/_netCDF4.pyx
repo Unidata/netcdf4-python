@@ -1306,6 +1306,7 @@ import weakref
 import warnings
 import subprocess
 import pathlib
+import errno
 import os
 from glob import glob
 from numpy import ma
@@ -2509,6 +2510,15 @@ strings.
                 else:
                     with nogil:
                         ierr = nc_create(path, cmode, &grpid)
+                    # Some netCDF-C/HDF5 versions report EACCES for a
+                    # missing parent directory when creating a local file.
+                    if ierr == errno.EACCES and not diskless and b"://" not in bytestr:
+                        try:
+                            os.stat(os.path.dirname(bytestr) or b".")
+                        except FileNotFoundError:
+                            ierr = errno.ENOENT
+                        except OSError:
+                            pass
 
         elif read_mode and memory is not None:
             if not __has_nc_open_mem__:
