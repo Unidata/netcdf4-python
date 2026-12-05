@@ -286,18 +286,19 @@ conda install -c conda-forge netCDF4
 
 * To run all the tests, execute `cd test && python run_all.py`.
 
+## Troubleshooting
+
 ### Running coverage on a project that uses netCDF4
 
-Some netCDF4 wheels report Cython source paths relative to your project. If coverage.py
-reports `No source for code` for `src/netCDF4/_netCDF4.pyx` while measuring your own code,
-exclude that dependency source path in your `pyproject.toml`:
+Some netCDF4 wheels report the relative Cython source path `src/netCDF4/_netCDF4.pyx`,
+which coverage.py resolves from the working directory. If coverage.py reports
+`No source for code` for this dependency while reporting coverage for your own code,
+exclude the missing source from the report in `pyproject.toml`:
 
 ```toml
-[tool.coverage.run]
+[tool.coverage.report]
 omit = ["*/src/netCDF4/_netCDF4.pyx"]
 ```
-
-Run coverage again before generating its report.
 
 ## Documentation
 See the online [docs](http://unidata.github.io/netcdf4-python) for more details.
