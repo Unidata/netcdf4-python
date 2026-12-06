@@ -895,7 +895,7 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
                     if nmax > istop: nmax=istop
                     var[n-istart:nmax-istart] = ncvar[n:nmax]
             else:
-                var[0:len(unlimdim)] = ncvar[:]
+                var[0:istop-istart] = ncvar[istart:istop]
         else: # no unlim dim or 1-d variable, just copy all data at once.
             var[:] = ncvar[:]
         ncfile4.sync() # flush data to disk

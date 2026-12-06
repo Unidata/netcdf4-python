@@ -82,3 +82,25 @@ def test_nc4tonc3_chunk(tmp_path, chunk, monkeypatch):
         else:
            assert dataset.file_format == "NETCDF3_64BIT"
         np.testing.assert_array_equal(dataset.variables["values"][:], values)
+
+
+@pytest.mark.parametrize("chunk", [0, 2, 3, 10])
+@pytest.mark.parametrize("istart, istop, expected", [
+    (3, 7, np.arange(3, 7)),
+    (0, -1, np.arange(10)),
+    (4, -1, np.arange(4, 10)),
+])
+def test_nc3tonc4_record_range(tmp_path, chunk, istart, istop, expected, monkeypatch):
+    source = str(tmp_path / "source.nc")
+    destination = str(tmp_path / "destination.nc")
+    with Dataset(source, "w", format="NETCDF3_CLASSIC") as dataset:
+        dataset.createDimension("record", None)
+        dataset.createVariable("values", "i4", ("record",))[:] = np.arange(10)
+    monkeypatch.setattr(sys, "argv", [
+        "nc3tonc4", "--quiet=1", "--chunk=%s" % chunk,
+        "--istart=%s" % istart, "--istop=%s" % istop, source, destination,
+    ])
+    utils.nc3tonc4()
+    with Dataset(destination) as dataset:
+        assert len(dataset.dimensions["record"]) == len(expected)
+        np.testing.assert_array_equal(dataset.variables["values"][:], expected)
