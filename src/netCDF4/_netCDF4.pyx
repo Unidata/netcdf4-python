@@ -5954,7 +5954,9 @@ NC_CHAR).
             raise IndexError('size of data array does not conform to slice')
         if negstride:
             # reverse data along axes with negative strides.
-            data = data[tuple(sl)].copy() # make sure a copy is made.
+            # data may have had integer-indexed (squeezed) dims removed,
+            # so restore full rank before reversing (issue #1533).
+            data = data.reshape(tuple(count))[tuple(sl)].copy() # make sure a copy is made.
         if self._isprimitive or self._iscompound or self._isenum:
             # primitive, enum or compound data type.
             # if data type of array doesn't match variable,
