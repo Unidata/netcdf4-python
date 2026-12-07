@@ -28,6 +28,25 @@ class test_filepath(unittest.TestCase):
         nc.close()
         shutil.rmtree(tmpdir)
 
+    def test_create_in_missing_directory_raises(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            parent = pathlib.Path(tmpdir)
+            for format in ("NETCDF4", "NETCDF3_CLASSIC"):
+                with self.subTest(format=format):
+                    missing_path = parent / "missing" / "data.nc"
+                    for mode in ("w", "x", "a"):
+                        with self.subTest(mode=mode):
+                            with self.assertRaises(FileNotFoundError) as error:
+                                netCDF4.Dataset(missing_path, mode, format=format)
+                            self.assertEqual(error.exception.filename, str(missing_path))
+                            self.assertFalse(missing_path.parent.exists())
+
+                    path = parent / f"{format}.nc"
+                    with netCDF4.Dataset(path, "w", format=format) as dataset:
+                        dataset.createDimension("x", 2)
+                    with netCDF4.Dataset(path, "r") as dataset:
+                        self.assertEqual(len(dataset.dimensions["x"]), 2)
+
     def test_no_such_file_raises(self):
         fname = 'not_a_nc_file.nc'
         with self.assertRaisesRegex(OSError, fname):
