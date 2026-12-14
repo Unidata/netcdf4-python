@@ -103,7 +103,7 @@ class CompoundLayoutWriteTestCase(unittest.TestCase):
         with Dataset(self.file, 'w') as nc, Dataset(other, 'w') as nc2:
             small = nc2.createCompoundType(np.dtype([('a', 'f4')]), 'small')
             large = nc.createCompoundType(np.dtype([('a', 'f8', (4,))]), 'large')
-            self.assertEqual(small._nc_type, large._nc_type)
+            self.assertEqual(small._nc_type, large._nc_type)  # type: ignore[attr-defined]
             nc.createDimension('x', 1)
             with self.assertRaisesRegex(ValueError, 'does not match'):
                 nc.createVariable('v', small, ('x',))
@@ -118,7 +118,7 @@ class CompoundLayoutWriteTestCase(unittest.TestCase):
             nc.setncattr('att', data)
         with Dataset(self.file) as nc:
             att = nc.getncattr('att')
-            for name in packed.names:
+            for name in ('a', 'b', 's'):
                 assert_array_equal(att[name], data[name])
 
 
