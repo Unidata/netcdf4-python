@@ -11,6 +11,13 @@
    instead of the requested range (PR #1536).
  * Fix IndexError when writing with a negative step on one axis and an
    integer index on another (e.g. v[1, ::-1] = data) (issue #1533).
+ * Fix heap buffer overflow when reading compound variables or attributes whose
+   numpy dtype does not have the same size and offsets as the type in the netcdf-c
+   library (e.g. HDF5 files with fixed-length string members). Such types are
+   now treated as unsupported (variables are skipped with a warning, reading
+   attributes raises KeyError). Also raise ValueError when creating a variable
+   with a CompoundType from another Dataset whose size does not match, and convert
+   packed structured arrays to the aligned layout when writing compound attributes.
 
  version 1.7.5.1.post1 (tag v1.7.5.1.post1rel)
  =============================================

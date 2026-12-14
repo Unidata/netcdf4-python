@@ -1898,6 +1898,13 @@ be raised in the next release."""
     else:
         if value_arr.dtype.kind == 'V': # compound attribute.
             xtype = _find_cmptype(grp,value_arr.dtype)
+            # _find_cmptype ignores offsets, but the C library expects the
+            # aligned layout used to define the type (see CompoundType.__init__).
+            dt = value_arr.dtype
+            dt_aligned = numpy.dtype({'names':dt.names,
+                'formats':[dt.fields[n][0] for n in dt.names]}, align=True)
+            if dt != dt_aligned:
+                value_arr = value_arr.astype(dt_aligned)
         elif value_arr.dtype.str[1:] not in _supportedtypes:
             raise TypeError, 'illegal data type for attribute %r, must be one of %s, got %s' % (attname, _supportedtypes, value_arr.dtype.str[1:])
         elif xtype == -99: # if xtype is not passed in as kwarg.
@@ -4106,7 +4113,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
         cdef char *varname
         cdef nc_type xtype
         cdef int *dimids = NULL
-        cdef size_t sizep, nelemsp
+        cdef size_t sizep, nelemsp, type_size
         cdef size_t *chunksizesp
         cdef float preemptionp
         cdef int nc_complex_typeid, complex_base_type_id, complex_dim_id
@@ -4232,8 +4239,15 @@ behavior is similar to Fortran or Matlab, but different than numpy.
             xtype = datatype._nc_type
             # make sure this a valid user defined datatype defined in this Group
             with nogil:
-                ierr = nc_inq_type(self._grpid, xtype, namstring, NULL)
+                ierr = nc_inq_type(self._grpid, xtype, namstring, &type_size)
             _ensure_nc_success(ierr, extra_msg=error_info)
+            # type ids are only unique within a file, so a CompoundType from
+            # another Dataset may refer to a type with a different size here.
+            if self._iscompound and datatype.dtype.itemsize != type_size:
+                raise ValueError(
+                    f"size of CompoundType '{datatype.name}' does not match the "
+                    f"type defined in this Dataset {error_info}"
+                )
             # dtype variable attribute is a numpy datatype object.
             self.dtype = datatype.dtype
         elif datatype.str[1:] in _supportedtypes:
@@ -6478,7 +6492,7 @@ cdef _read_compound(group, nc_type xtype, endian=None):
     # called by _get_vars, _get_types and _get_att.
     # Calls itself recursively for nested compound types.
     cdef int ierr, nf, numdims, ndim, classp, _grpid
-    cdef size_t nfields, offset
+    cdef size_t nfields, offset, size
     cdef nc_type field_typeid
     cdef int *dim_sizes
     cdef char field_namstring[NC_MAX_NAME+1]
@@ -6486,7 +6500,7 @@ cdef _read_compound(group, nc_type xtype, endian=None):
     # get name and number of fields.
     _grpid = group._grpid
     with nogil:
-        ierr = nc_inq_compound(_grpid, xtype, cmp_namstring, NULL, &nfields)
+        ierr = nc_inq_compound(_grpid, xtype, cmp_namstring, &size, &nfields)
     _ensure_nc_success(ierr)
     name = cmp_namstring.decode('utf-8')
     # loop over fields.
@@ -6548,7 +6562,16 @@ cdef _read_compound(group, nc_type xtype, endian=None):
     offsets.sort()
     # create a dict that can be converted into a numpy dtype.
     dtype_dict = {'names':names,'formats':formats,'offsets':offsets}
-    return CompoundType(group, dtype_dict, name, typeid=xtype)
+    cmptype = CompoundType(group, dtype_dict, name, typeid=xtype)
+    # CompoundType recomputes the offsets and itemsize, and the resulting dtype
+    # is used to allocate the buffers that the C library reads data into. Make
+    # sure it has the same memory layout that the library uses, otherwise
+    # the library can write past the end of those buffers. This happens for
+    # fixed-length string fields, which the library reports as a single NC_CHAR.
+    dt = cmptype.dtype
+    if dt.itemsize != size or [dt.fields[n][1] for n in dt.names] != offsets:
+        raise KeyError('compound type with an unsupported memory layout')
+    return cmptype
 
 # VLEN datatype support.
 
