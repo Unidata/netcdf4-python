@@ -9,6 +9,8 @@
    v.assignValue(val) instead (issue #1531).
  * Honor --istart and --istop in nc3tonc4 when --chunk=0. All records were copied
    instead of the requested range (PR #1536).
+ * Limit nc3tonc4 --istop to the available records so that the final
+   write matches the number of records read, regardless of --chunk.
  * Fix IndexError when writing with a negative step on one axis and an
    integer index on another (e.g. v[1, ::-1] = data) (issue #1533).
 

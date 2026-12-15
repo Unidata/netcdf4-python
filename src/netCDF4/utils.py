@@ -824,7 +824,10 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
             unlimdimname = dimname
             unlimdim = dim
             ncfile4.createDimension(dimname,None)
-            if istop == -1: istop=len(unlimdim)
+            # The output dimension can grow, but source slices stop at EOF.
+            nrecords = len(unlimdim)
+            if istop == -1 or istop > nrecords:
+                istop = nrecords
         else:
             ncfile4.createDimension(dimname,len(dim))
     # create variables.

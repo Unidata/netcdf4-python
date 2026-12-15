@@ -87,6 +87,8 @@ def test_nc4tonc3_chunk(tmp_path, chunk, monkeypatch):
 @pytest.mark.parametrize("chunk", [0, 2, 3, 10])
 @pytest.mark.parametrize("istart, istop, expected", [
     (3, 7, np.arange(3, 7)),
+    (7, 12, np.arange(7, 10)),
+    (10, 12, np.arange(0)),
     (0, -1, np.arange(10)),
     (4, -1, np.arange(4, 10)),
 ])
