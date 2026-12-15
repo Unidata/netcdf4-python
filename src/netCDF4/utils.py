@@ -711,7 +711,7 @@ def _nc4tonc3(filename4,filename3,clobber=False,nchunk=10,quiet=False,format='NE
                 if step < 1:
                     step = 1
                 for n in range(start, stop, step):
-                    nmax = n+nchunk
+                    nmax = n+step
                     if nmax > len(unlimdim):
                         nmax=len(unlimdim)
                     var[n:nmax] = ncvar[n:nmax]
@@ -894,7 +894,7 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
                 start = istart; stop = istop; step = nchunk
                 if step < 1: step = 1
                 for n in range(start, stop, step):
-                    nmax = n+nchunk
+                    nmax = n+step
                     if nmax > istop: nmax=istop
                     var[n-istart:nmax-istart] = ncvar[n:nmax]
             else:

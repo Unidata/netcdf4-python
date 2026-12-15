@@ -61,7 +61,7 @@ def test_ncinfo_group_dimension(tmp_path, monkeypatch, capsys):
     assert "name = 'x', size = 7" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("chunk", [None, 0, 5])
+@pytest.mark.parametrize("chunk", [None, -1, 0, 5])
 def test_nc4tonc3_chunk(tmp_path, chunk, monkeypatch):
     source = str(tmp_path / "source.nc")
     destination = str(tmp_path / "destination.nc")
@@ -84,7 +84,7 @@ def test_nc4tonc3_chunk(tmp_path, chunk, monkeypatch):
         np.testing.assert_array_equal(dataset.variables["values"][:], values)
 
 
-@pytest.mark.parametrize("chunk", [0, 2, 3, 10])
+@pytest.mark.parametrize("chunk", [-1, 0, 2, 3, 10])
 @pytest.mark.parametrize("istart, istop, expected", [
     (3, 7, np.arange(3, 7)),
     (7, 12, np.arange(7, 10)),

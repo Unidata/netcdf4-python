@@ -11,6 +11,8 @@
    instead of the requested range (PR #1536).
  * Limit nc3tonc4 --istop to the available records so that the final
    write matches the number of records read, regardless of --chunk.
+ * Use a one-record step consistently in nc3tonc4 and nc4tonc3 when
+   --chunk is negative, avoiding empty output or a shape mismatch.
  * Fix IndexError when writing with a negative step on one axis and an
    integer index on another (e.g. v[1, ::-1] = data) (issue #1533).
 
