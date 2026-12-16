@@ -42,6 +42,34 @@ class Test_Unsigned(unittest.TestCase):
                     assert_array_equal(np.ma.getmaskarray(v[:]), [False, True, False])
                     self.assertEqual(v[2], -2)
 
+    def test_unsigned_attribute_byteorder(self):
+        # A scalar read can be native-endian even when the stored variable isn't.
+        dtype = np.dtype('i2').newbyteorder('S')
+        cases = [
+            ('_FillValue', -3, [False, False, False, True]),
+            ('missing_value', [8, -3], [False, True, False, True]),
+            ('valid_min', 7, [True, False, False, False]),
+            ('valid_max', 7, [False, True, True, True]),
+            ('valid_range', [5, 10], [True, False, True, True]),
+        ]
+        for attr, value, expected in cases:
+            with self.subTest(attr=attr), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / 'unsigned.nc'
+                with netCDF4.Dataset(path, 'w') as ds:
+                    ds.createDimension('x', 4)
+                    v = ds.createVariable('v', dtype, ('x',),
+                                          endian='big' if np.little_endian else 'little',
+                                          fill_value=-3 if attr == '_FillValue' else None)
+                    v[:] = [4, 8, 12, -3]
+                    if attr != '_FillValue':
+                        v.setncattr(attr, np.array(value, dtype='i2'))
+                    v._Unsigned = 'true'
+
+                with netCDF4.Dataset(path) as ds:
+                    v = ds['v']
+                    assert_array_equal(np.ma.getmaskarray(v[:]), expected)
+                    self.assertEqual([np.ma.is_masked(v[i]) for i in range(4)], expected)
+
     def test_unsigned(self):
         with netCDF4.Dataset(test_dir / "ubyte.nc") as f:
             data = f['ub'][:]
