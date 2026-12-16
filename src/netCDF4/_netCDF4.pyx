@@ -5360,7 +5360,9 @@ rename a `Variable` attribute named `oldname` to `newname`."""
         # if all else fails, use default _FillValue as fill_value
         # for masked array.
         if fill_value is None:
-            fill_value = default_fillvals[self.dtype.str[1:]]
+            fill_value = numpy.array(default_fillvals[self.dtype.str[1:]],self.dtype)
+            if self.scale and is_unsigned_int:
+                fill_value = fill_value.view(dtype_unsigned_int)
         # create masked array with computed mask
         masked_values = bool(totalmask.any())
         if masked_values:

@@ -212,5 +212,29 @@ class DefaultFillValueTestCase(unittest.TestCase):
                 with self.subTest(dtype=dtype):
                     assert_array_equal(ma.getmaskarray(nc[dtype][:]), [True, False, False])
 
+    def test_unsigned_valid_range(self):
+        """mask values outside the valid range if _Unsigned is set (issue #1545)"""
+        data = np.array([0, 60, 100, 200], 'u1')
+        cases = {
+            'valid_min': (50, [True, False, False, False]),
+            'valid_max': (100, [False, False, False, True]),
+            'valid_range': ([50, 100], [True, False, False, True]),
+        }
+        with netCDF4.Dataset(self.file, 'w') as nc:
+            nc.createDimension('x', 4)
+            for name, (value, _) in cases.items():
+                v = nc.createVariable(name, 'i1', ('x',))
+                v.setncattr('_Unsigned', 'true')
+                v.setncattr(name, np.array(value, 'i1'))
+                v.set_auto_maskandscale(False)
+                v[:] = data.view('i1')
+        with netCDF4.Dataset(self.file) as nc:
+            for name, (_, mask) in cases.items():
+                with self.subTest(attribute=name):
+                    result = nc[name][:]
+                    self.assertEqual(result.dtype, np.dtype('u1'))
+                    assert_array_equal(ma.getmaskarray(result), mask)
+                    assert_array_equal(result.data, data)
+
 if __name__ == '__main__':
     unittest.main()
