@@ -5227,8 +5227,9 @@ rename a `Variable` attribute named `oldname` to `newname`."""
         is_unsigned = getattr(self, '_Unsigned', False) in ["True","true"]
         is_unsigned_int = is_unsigned and data.dtype.kind == 'i'
         if self.scale and is_unsigned_int:  # only do this if autoscale option is on.
-            dtype_unsigned_int='%su%s' % (data.dtype.byteorder,data.dtype.itemsize)
-            data = data.view(dtype_unsigned_int)
+            data = data.view('%su%s' % (data.dtype.byteorder, data.dtype.itemsize))
+            # Attributes are cast to self.dtype, but scalar reads can be native-endian.
+            dtype_unsigned_int = data.dtype.newbyteorder(self.dtype.byteorder)
         # private function for creating a masked array, masking missing_values
         # and/or _FillValues.
         totalmask = numpy.zeros(data.shape, numpy.bool_)
@@ -5297,6 +5298,8 @@ rename a `Variable` attribute named `oldname` to `newname`."""
             # (do this only for non-vlens, since vlens don't have a default _FillValue)
             if not self._isvlen and self.dtype.str[1:] not in ['u1','i1']:
                 fillval = numpy.array(default_fillvals[self.dtype.str[1:]],self.dtype)
+                if self.scale and is_unsigned_int and self.dtype.itemsize > 1:
+                    fillval = fillval.view(dtype_unsigned_int)
                 has_fillval = data == fillval
                 # if data is an array scalar, has_fillval will be a boolean.
                 # in that case convert to an array.
