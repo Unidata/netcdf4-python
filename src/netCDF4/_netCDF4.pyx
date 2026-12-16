@@ -5308,6 +5308,9 @@ rename a `Variable` attribute named `oldname` to `newname`."""
             # (do this only for non-vlens, since vlens don't have a default _FillValue)
             if not self._isvlen and (no_fill != 1 or self.dtype.str[1:] not in ['u1','i1']):
                 fillval = numpy.array(default_fillvals[self.dtype.str[1:]],self.dtype)
+                if self.scale and is_unsigned_int and self.dtype.itemsize > 1:
+                    # Scalar reads can have native byte order even for non-native storage.
+                    fillval = fillval.view(data.dtype.newbyteorder(self.dtype.byteorder))
                 has_fillval = data == fillval
                 # if data is an array scalar, has_fillval will be a boolean.
                 # in that case convert to an array.

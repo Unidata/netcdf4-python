@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 import netCDF4
 from numpy.testing import assert_array_equal
@@ -16,6 +17,31 @@ class Test_Unsigned(unittest.TestCase):
     set_autoscale can be used to turn this off (default is on)
     See issue #656 (pull request #658).
     """
+    def test_unsigned_default_fill(self):
+        # Unwritten values still use the signed storage type's default (issue #1547).
+        for dtype, endian in [('i2', 'native'), ('i4', 'native'),
+                              ('i8', 'native'), ('>i2', 'big')]:
+            with self.subTest(dtype=dtype), tempfile.TemporaryDirectory() as tmp:
+                path = pathlib.Path(tmp) / 'unsigned.nc'
+                with netCDF4.Dataset(path, 'w') as ds:
+                    ds.createDimension('x', 3)
+                    v = ds.createVariable('v', dtype, ('x',), endian=endian)
+                    v[0] = 5
+                    v[2] = -2
+                    v._Unsigned = 'true'
+
+                with netCDF4.Dataset(path) as ds:
+                    v = ds['v']
+                    data = v[:]
+                    assert_array_equal(np.ma.getmaskarray(data), [False, True, False])
+                    self.assertEqual(data[0], 5)
+                    self.assertEqual(data[2], np.iinfo(data.dtype).max - 1)
+                    self.assertTrue(np.ma.is_masked(v[1]))
+
+                    v.set_auto_scale(False)
+                    assert_array_equal(np.ma.getmaskarray(v[:]), [False, True, False])
+                    self.assertEqual(v[2], -2)
+
     def test_unsigned(self):
         with netCDF4.Dataset(test_dir / "ubyte.nc") as f:
             data = f['ub'][:]

@@ -1,5 +1,7 @@
  version 1.7.6 (not yet released)
  ================================
+ * Mask unwritten values in signed 16-, 32- and 64-bit integer variables
+   with _Unsigned="true" and no explicit _FillValue (issue #1547).
  * Preserve explicit real variable dimensions and I/O with auto_complex=True,
    while retaining complex decoding on reopen (issue #1404, PR #1525).
  * Speed up index setup in _StartCountStride (used when indexing variables) by
