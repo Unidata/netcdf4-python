@@ -19,13 +19,13 @@ class Test_Unsigned(unittest.TestCase):
     """
     def test_unsigned_default_fill(self):
         # Unwritten values still use the signed storage type's default (issue #1547).
-        for dtype, endian in [('i2', 'native'), ('i4', 'native'),
-                              ('i8', 'native'), ('>i2', 'big')]:
+        for dtype in ('i2', 'i4', 'i8', '>i2'):
             with self.subTest(dtype=dtype), tempfile.TemporaryDirectory() as tmp:
                 path = pathlib.Path(tmp) / 'unsigned.nc'
                 with netCDF4.Dataset(path, 'w') as ds:
                     ds.createDimension('x', 3)
-                    v = ds.createVariable('v', dtype, ('x',), endian=endian)
+                    v = ds.createVariable('v', np.dtype(dtype), ('x',),
+                                          endian='big' if dtype.startswith('>') else 'native')
                     v[0] = 5
                     v[2] = -2
                     v._Unsigned = 'true'
