@@ -170,5 +170,47 @@ class PrimitiveTypesTestCase(unittest.TestCase):
         assert np.count_nonzero(var[:].mask) == 30
         ds.close()
 
+
+class DefaultFillValueTestCase(unittest.TestCase):
+
+    def setUp(self):
+        self.file = tempfile.NamedTemporaryFile(suffix='.nc', delete=False).name
+
+    def tearDown(self):
+        os.remove(self.file)
+
+    def test_default_fill_value(self):
+        """default fill value is masked, except for byte variables (issues #209, #972, #1545)"""
+        for format in ['NETCDF4', 'NETCDF3_CLASSIC']:
+            for fill in [True, False]:
+                dtypes = ['i1', 'i2', 'f4'] + (['u1'] if format == 'NETCDF4' else [])
+                with netCDF4.Dataset(self.file, 'w', format=format) as nc:  # type: ignore[arg-type]
+                    if not fill:
+                        nc.set_fill_off()
+                    nc.createDimension('x', 3)
+                    for dtype in dtypes:
+                        v = nc.createVariable(dtype, dtype, ('x',))
+                        v[:] = np.array([netCDF4.default_fillvals[dtype], 0, 5], dtype)
+                with netCDF4.Dataset(self.file) as nc:
+                    for dtype in dtypes:
+                        with self.subTest(format=format, fill=fill, dtype=dtype):
+                            data = nc[dtype][:]
+                            is_byte = dtype in ['i1', 'u1']
+                            assert_array_equal(ma.getmaskarray(data), [not is_byte, False, False])
+                            assert_array_equal(data.data, [netCDF4.default_fillvals[dtype], 0, 5])
+
+    def test_byte_fill_value_attribute(self):
+        """_FillValue is still masked for byte variables"""
+        with netCDF4.Dataset(self.file, 'w') as nc:
+            nc.createDimension('x', 3)
+            for dtype in ['i1', 'u1']:
+                fill_value = netCDF4.default_fillvals[dtype]
+                v = nc.createVariable(dtype, dtype, ('x',), fill_value=fill_value)
+                v[:] = np.array([fill_value, 0, 5], dtype)
+        with netCDF4.Dataset(self.file) as nc:
+            for dtype in ['i1', 'u1']:
+                with self.subTest(dtype=dtype):
+                    assert_array_equal(ma.getmaskarray(nc[dtype][:]), [True, False, False])
+
 if __name__ == '__main__':
     unittest.main()
