@@ -15,6 +15,11 @@
    --chunk is negative, avoiding empty output or a shape mismatch.
  * Fix IndexError when writing with a negative step on one axis and an
    integer index on another (e.g. v[1, ::-1] = data) (issue #1533).
+ * Don't mask the default fill value (-127 or 255) when reading byte variables that
+   have no _FillValue attribute. This was broken in version 1.5.3 (issue #1545).
+   To store masked data in a byte variable, set fill_value when creating the variable.
+ * Fix TypeError when reading a signed byte variable that has _Unsigned="true", no
+   _FillValue, and values outside valid_min, valid_max or valid_range (issue #1545).
 
  version 1.7.5.1.post1 (tag v1.7.5.1.post1rel)
  =============================================

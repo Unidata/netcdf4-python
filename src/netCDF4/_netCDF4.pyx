@@ -5220,7 +5220,6 @@ rename a `Variable` attribute named `oldname` to `newname`."""
         return data
 
     def _toma(self,data):
-        cdef int ierr, no_fill
         # if attribute _Unsigned is "true", and variable has signed integer
         # dtype, return view with corresponding unsigned dtype (issues #656,
         # #794)
@@ -5280,20 +5279,10 @@ rename a `Variable` attribute named `oldname` to `newname`."""
                 if fill_value is None:
                     fill_value = fval
                 totalmask += mask
-        # issue 209: don't return masked array if variable filling
-        # is disabled.
+        # no _FillValue, use the default fill value unless this is a byte
+        # variable (issue #209). This is done even if variable filling is
+        # disabled (issue #972).
         else:
-            if _nclibversion < Version('4.5.1') and\
-                self._grp.file_format.startswith('NETCDF3'):
-                # issue #908: no_fill not correct for NETCDF3 files before 4.5.1
-                # before 4.5.1 there was no way to turn off filling on a
-                # per-variable basis for classic files.
-                no_fill=0
-            else:
-                with nogil:
-                    ierr = nc_inq_var_fill(self._grpid,self._varid,&no_fill,NULL)
-                _ensure_nc_success(ierr)
-            # if no_fill is not 1, and not a byte variable, then use default fill value.
             # from http://www.unidata.ucar.edu/software/netcdf/docs/netcdf-c/Fill-Values.html#Fill-Values
             # "If you need a fill value for a byte variable, it is recommended
             # that you explicitly define an appropriate _FillValue attribute, as
@@ -5306,7 +5295,7 @@ rename a `Variable` attribute named `oldname` to `newname`."""
             # small to assume one of the values should appear as a missing
             # value unless a _FillValue attribute is set explicitly."
             # (do this only for non-vlens, since vlens don't have a default _FillValue)
-            if not self._isvlen and (no_fill != 1 or self.dtype.str[1:] not in ['u1','i1']):
+            if not self._isvlen and self.dtype.str[1:] not in ['u1','i1']:
                 fillval = numpy.array(default_fillvals[self.dtype.str[1:]],self.dtype)
                 has_fillval = data == fillval
                 # if data is an array scalar, has_fillval will be a boolean.
@@ -5371,7 +5360,9 @@ rename a `Variable` attribute named `oldname` to `newname`."""
         # if all else fails, use default _FillValue as fill_value
         # for masked array.
         if fill_value is None:
-            fill_value = default_fillvals[self.dtype.str[1:]]
+            fill_value = numpy.array(default_fillvals[self.dtype.str[1:]],self.dtype)
+            if self.scale and is_unsigned_int:
+                fill_value = fill_value.view(dtype_unsigned_int)
         # create masked array with computed mask
         masked_values = bool(totalmask.any())
         if masked_values:
