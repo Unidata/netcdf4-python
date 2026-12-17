@@ -1,5 +1,7 @@
  version 1.7.6 (not yet released)
  ================================
+ * Add get_plugin_path and set_plugin_path to configure compression plugin
+   directories with netCDF-C 4.9.3 or later (issue #1392).
  * Mask unwritten values in signed 16-, 32- and 64-bit integer variables
    with _Unsigned="true" and no explicit _FillValue (issue #1547).
  * Preserve explicit real variable dimensions and I/O with auto_complex=True,
@@ -15,6 +17,8 @@
    write matches the number of records read, regardless of --chunk.
  * Use a one-record step consistently in nc3tonc4 and nc4tonc3 when
    --chunk is negative, avoiding empty output or a shape mismatch.
+ * Preserve stored values in nc4tonc3 and in nc3tonc4 when not unpacking or
+   quantizing. Applying masks and scaling could silently change the data.
  * Fix IndexError when writing with a negative step on one axis and an
    integer index on another (e.g. v[1, ::-1] = data) (issue #1533).
  * Don't mask the default fill value (-127 or 255) when reading byte variables that
@@ -24,6 +28,9 @@
    _FillValue, and values outside valid_min, valid_max or valid_range (issue #1545).
  * Declare that the extension module can run without the GIL, so importing netCDF4
    no longer enables the GIL on free-threaded Python.
+ * Convert between time steps (e.g. hours and days) in MFTime. Files with
+   different time steps, or a units argument with a different time step than
+   the files, gave wrong times because only the reference date was adjusted.
 
  version 1.7.5.1.post1 (tag v1.7.5.1.post1rel)
  =============================================
