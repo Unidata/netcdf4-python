@@ -26,6 +26,9 @@
    To store masked data in a byte variable, set fill_value when creating the variable.
  * Fix TypeError when reading a signed byte variable that has _Unsigned="true", no
    _FillValue, and values outside valid_min, valid_max or valid_range (issue #1545).
+ * Convert between time steps (e.g. hours and days) in MFTime. Files with
+   different time steps, or a units argument with a different time step than
+   the files, gave wrong times because only the reference date was adjusted.
 
  version 1.7.5.1.post1 (tag v1.7.5.1.post1rel)
  =============================================
