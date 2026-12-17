@@ -703,6 +703,9 @@ def _nc4tonc3(filename4,filename3,clobber=False,nchunk=10,quiet=False,format='NE
         #for attname in ncvar.ncattrs():
         #    if attname == '_FillValue': continue
         #    setattr(var,attname,getattr(ncvar,attname))
+        # Copy stored values without applying masks or rounding through floats.
+        ncvar.set_auto_maskandscale(False)
+        var.set_auto_maskandscale(False)
         # fill variables with data.
         if hasunlimdim: # has an unlim dim, loop over unlim dim index.
             # range to copy
@@ -887,6 +890,10 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
         if dounpackshort and 'missing_value' in attdict:
             attdict['missing_value'] = fillvalue4
         var.setncatts(attdict)
+        # Only decode the data when a transformation was requested.
+        if not dounpackshort and lsd is None:
+            ncvar.set_auto_maskandscale(False)
+            var.set_auto_maskandscale(False)
         # fill variables with data.
         if hasunlimdim: # has an unlim dim, loop over unlim dim index.
             # range to copy
