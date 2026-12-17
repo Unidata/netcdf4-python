@@ -52,6 +52,11 @@ jobs:
 
     - name: Tests
       run: |
+        if [ "${{ matrix.python-version[0] }}" == "python-freethreading" ]; then
+           # keep the GIL disabled even if a dependency (e.g. cftime) doesn't
+           # declare free-threading support yet
+           export PYTHON_GIL=0
+        fi
         if [ "$RUNNER_OS" == "Windows" ]; then
            export HDF5_PLUGIN_PATH="${CONDA_PREFIX}\\Library\\hdf5\\lib\\plugin"
         else
