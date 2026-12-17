@@ -140,6 +140,20 @@ static inline int nc_var_par_access(int ncid, int varid, int par_access) { retur
 static inline int nc_inq_filter_avail(int ncid, unsigned filterid) { return -136; }
 #endif
 
+#if NC_VERSION_GE(4, 9, 3)
+#include <netcdf_aux.h>
+#define HAS_PLUGIN_PATH 1
+#else
+#define HAS_PLUGIN_PATH 0
+typedef struct NCPluginList {
+    size_t ndirs;
+    char **dirs;
+} NCPluginList;
+static inline int nc_plugin_path_get(NCPluginList *paths) { return NC_EINVAL; }
+static inline int nc_plugin_path_set(NCPluginList *paths) { return NC_EINVAL; }
+static inline int ncaux_plugin_path_clear(NCPluginList *paths) { return NC_EINVAL; }
+#endif
+
 #if defined(NC_HAS_SZIP) && NC_HAS_SZIP
 #define HAS_SZIP_SUPPORT 1
 #else
