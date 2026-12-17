@@ -162,5 +162,33 @@ class NonuniformTimeTestCase(unittest.TestCase):
                 MFTime(ds.variables['time'])
 
 
+class MixedTimeUnitsTestCase(unittest.TestCase):
+    # MFTime must convert between time steps (hours vs days), not only
+    # between reference dates.
+    def setUp(self):
+        self.files = [tempfile.NamedTemporaryFile(suffix='.nc', delete=False).name for nfile in range(2)]
+        units = ['days since 2000-01-01', 'hours since 2000-02-01']
+        values = [[0, 1, 2], [0, 24, 48]]
+        for file, unit, value in zip(self.files, units, values):
+            with Dataset(file, 'w', format='NETCDF4_CLASSIC') as f:
+                f.createDimension('time', None)
+                time = f.createVariable('time', 'i', ('time',))
+                time.units = unit
+                time.calendar = 'standard'
+                time[:] = value
+
+    def tearDown(self):
+        for file in self.files:
+            os.remove(file)
+
+    def runTest(self):
+        with MFDataset(self.files) as ds:
+            T = MFTime(ds.variables['time'])
+            assert_array_equal(T[:], [0, 1, 2, 31, 32, 33])
+            assert_equal(T[4], 32)
+            T = MFTime(ds.variables['time'], units='hours since 2000-01-01')
+            assert_array_equal(T[:], [0, 24, 48, 744, 768, 792])
+
+
 if __name__ == '__main__':
     unittest.main()

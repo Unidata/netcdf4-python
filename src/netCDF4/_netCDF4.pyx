@@ -7557,22 +7557,35 @@ days since 2000-01-01
         # Override units if units is specified.
         self.units = units or time.units
 
-        # Reference date to compute the difference between different time units.
+        # Reference dates to compute the difference between different time units.
         ref_date = datetime.datetime(1900,1,1)
+        ref_date2 = datetime.datetime(2000,1,1)
         ref_num = date2num(ref_date, self.units, self.calendar)
+        ref_num2 = date2num(ref_date2, self.units, self.calendar)
 
-        # Create delta vector: delta = ref_num(ref_date) - num(ref_date)
-        # So that ref_num(date) = num(date) + delta
-        self.__delta = numpy.empty(len(self), time.dtype)
-
-        i0 = 0; i1 = 0
-        for i,v in enumerate(self._recVar):
-            n = self._recLen[i] # Length of time vector.
+        # Create scale and delta vectors so that
+        # ref_num(date) = num(date) * scale + delta, where scale converts
+        # between time steps (e.g. hours and days) and
+        # delta = ref_num(ref_date) - num(ref_date) * scale
+        scales = []
+        deltas = []
+        for v in self._recVar:
             num = date2num(ref_date, v.units, self.calendar)
-            i1 += n
-            self.__delta[i0:i1] = ref_num - num
-            i0 += n
+            num2 = date2num(ref_date2, v.units, self.calendar)
+            scale = (ref_num2 - ref_num) / (num2 - num)
+            scales.append(scale)
+            deltas.append(ref_num - num * scale)
+        if all(scale == 1 for scale in scales):
+            # same time step in all files, only the reference dates differ
+            self.__scale = None
+            self.__delta = numpy.empty(len(self), time.dtype)
+        else:
+            self.__scale = numpy.repeat(scales, self._recLen)
+            self.__delta = numpy.empty(len(self), numpy.float64)
+        self.__delta[:] = numpy.repeat(deltas, self._recLen)
 
 
     def __getitem__(self, elem):
-        return self.__time[elem] + self.__delta[elem]
+        if self.__scale is None:
+            return self.__time[elem] + self.__delta[elem]
+        return self.__time[elem] * self.__scale[elem] + self.__delta[elem]
