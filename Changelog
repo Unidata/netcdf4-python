@@ -15,6 +15,8 @@
    write matches the number of records read, regardless of --chunk.
  * Use a one-record step consistently in nc3tonc4 and nc4tonc3 when
    --chunk is negative, avoiding empty output or a shape mismatch.
+ * Preserve stored values in nc4tonc3 and in nc3tonc4 when not unpacking or
+   quantizing. Applying masks and scaling could silently change the data.
  * Fix IndexError when writing with a negative step on one axis and an
    integer index on another (e.g. v[1, ::-1] = data) (issue #1533).
  * Don't mask the default fill value (-127 or 255) when reading byte variables that
