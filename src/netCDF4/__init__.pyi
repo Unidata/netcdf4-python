@@ -77,6 +77,8 @@ __all__ = [
     "set_chunk_cache",
     "set_alignment",
     "get_alignment",
+    "get_plugin_path",
+    "set_plugin_path",
 ]
 __pdoc__ = {"utils": False}
 
@@ -181,6 +183,7 @@ __has_blosc_support__: BoolInt
 __has_szip_support__: BoolInt
 __has_set_alignment__: BoolInt
 __has_ncfilter__: BoolInt
+__has_plugin_path__: BoolInt
 __has_nc_rc_set__: BoolInt
 is_native_little: bool
 is_native_big: bool
@@ -722,5 +725,9 @@ def rc_get(key: str) -> str | None: ...
 def rc_set(key: str, value: str) -> None: ...
 def set_alignment(threshold: int, alignment: int): ...
 def get_alignment() -> tuple[int, int]: ...
+def get_plugin_path() -> list[str]: ...
+def set_plugin_path(
+    directories: str | bytes | os.PathLike | Iterable[str | bytes | os.PathLike],
+) -> None: ...
 def set_chunk_cache(size: int | None = None, nelems: int | None = None, preemption: float | None = None) -> None: ...
 def get_chunk_cache() -> tuple[int, int, float]: ...

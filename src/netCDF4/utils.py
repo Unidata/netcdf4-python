@@ -703,6 +703,9 @@ def _nc4tonc3(filename4,filename3,clobber=False,nchunk=10,quiet=False,format='NE
         #for attname in ncvar.ncattrs():
         #    if attname == '_FillValue': continue
         #    setattr(var,attname,getattr(ncvar,attname))
+        # Copy stored values without applying masks or rounding through floats.
+        ncvar.set_auto_maskandscale(False)
+        var.set_auto_maskandscale(False)
         # fill variables with data.
         if hasunlimdim: # has an unlim dim, loop over unlim dim index.
             # range to copy
@@ -711,7 +714,7 @@ def _nc4tonc3(filename4,filename3,clobber=False,nchunk=10,quiet=False,format='NE
                 if step < 1:
                     step = 1
                 for n in range(start, stop, step):
-                    nmax = n+nchunk
+                    nmax = n+step
                     if nmax > len(unlimdim):
                         nmax=len(unlimdim)
                     var[n:nmax] = ncvar[n:nmax]
@@ -824,7 +827,10 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
             unlimdimname = dimname
             unlimdim = dim
             ncfile4.createDimension(dimname,None)
-            if istop == -1: istop=len(unlimdim)
+            # The output dimension can grow, but source slices stop at EOF.
+            nrecords = len(unlimdim)
+            if istop == -1 or istop > nrecords:
+                istop = nrecords
         else:
             ncfile4.createDimension(dimname,len(dim))
     # create variables.
@@ -884,6 +890,10 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
         if dounpackshort and 'missing_value' in attdict:
             attdict['missing_value'] = fillvalue4
         var.setncatts(attdict)
+        # Only decode the data when a transformation was requested.
+        if not dounpackshort and lsd is None:
+            ncvar.set_auto_maskandscale(False)
+            var.set_auto_maskandscale(False)
         # fill variables with data.
         if hasunlimdim: # has an unlim dim, loop over unlim dim index.
             # range to copy
@@ -891,7 +901,7 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
                 start = istart; stop = istop; step = nchunk
                 if step < 1: step = 1
                 for n in range(start, stop, step):
-                    nmax = n+nchunk
+                    nmax = n+step
                     if nmax > istop: nmax=istop
                     var[n-istart:nmax-istart] = ncvar[n:nmax]
             else:

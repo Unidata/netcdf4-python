@@ -388,6 +388,12 @@ include "parallel_support_imports.pxi"
 
 # Compatibility shims
 cdef extern from "netcdf-compat.h":
+    ctypedef struct NCPluginList:
+        size_t ndirs
+        char **dirs
+    int nc_plugin_path_get(NCPluginList *paths)
+    int nc_plugin_path_set(NCPluginList *paths)
+    int ncaux_plugin_path_clear(NCPluginList *paths)
     int nc_rename_grp(int grpid, char *name) nogil
     int nc_set_alignment(int threshold, int alignment)
     int nc_get_alignment(int *threshold, int *alignment)
@@ -448,6 +454,7 @@ cdef extern from "netcdf-compat.h":
         HAS_BLOSC_SUPPORT
         HAS_SET_ALIGNMENT
         HAS_NCFILTER
+        HAS_PLUGIN_PATH
         HAS_NCRCSET
 
         NC_NOQUANTIZE

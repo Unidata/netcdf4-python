@@ -63,7 +63,8 @@ types) are not supported.
    case `HDF5_PLUGIN_PATH` will be set to the package installation path on import,
    so the extra compression algorithms available in netcdf-c >= 4.9.0 will automatically
    be available.  Otherwise, the user will have to set `HDF5_PLUGIN_PATH` explicitly
-   to have access to the extra compression plugins.
+   to have access to the extra compression plugins. With netCDF-C 4.9.3 or later,
+   `set_plugin_path` can also change the search path after import.
  - run `pip install -v .` (as root if necessary)
  - run the tests in the 'test' directory by running `python run_all.py`.
 
@@ -1331,6 +1332,7 @@ __has_blosc_support__ = HAS_BLOSC_SUPPORT
 __has_szip_support__ = HAS_SZIP_SUPPORT
 __has_set_alignment__ = HAS_SET_ALIGNMENT
 __has_ncfilter__ = HAS_NCFILTER
+__has_plugin_path__ = HAS_PLUGIN_PATH
 __has_nc_rc_set__ = HAS_NCRCSET
 
 
@@ -1453,6 +1455,62 @@ details."""
     with nogil:
         ierr = nc_set_chunk_cache(sizep,nelemsp, preemptionp)
     _ensure_nc_success(ierr)
+
+
+def get_plugin_path():
+    """Return the ordered list of compression plugin directories used by netCDF-C.
+
+    Use `set_plugin_path` to replace the list. Requires netCDF-C 4.9.3 or later.
+    """
+    if not __has_plugin_path__:
+        raise NetCDF4MissingFeatureException("get_plugin_path", "4.9.3")
+
+    cdef NCPluginList paths
+    cdef size_t i
+    paths.ndirs = 0
+    paths.dirs = NULL
+    try:
+        _ensure_nc_success(nc_plugin_path_get(&paths))
+        return [os.fsdecode(paths.dirs[i]) for i in range(paths.ndirs)]
+    finally:
+        ncaux_plugin_path_clear(&paths)
+
+
+def set_plugin_path(directories):
+    """Replace the process-wide netCDF-C compression plugin search path.
+
+    Pass a single directory or an iterable of directories in search order.
+    An empty list clears the search path. This changes the library setting,
+    not the `HDF5_PLUGIN_PATH` environment variable. Configure the path before
+    opening files and do not change it while other threads are using netCDF-C.
+
+    Save the previous list with `get_plugin_path` to restore it later.
+    Requires netCDF-C 4.9.3 or later.
+    """
+    if not __has_plugin_path__:
+        raise NetCDF4MissingFeatureException("set_plugin_path", "4.9.3")
+
+    if isinstance(directories, (str, bytes, os.PathLike)):
+        directories = [directories]
+    # Keep the encoded strings alive until netCDF-C has copied them.
+    encoded = [os.fsencode(directory) for directory in directories]
+    if any(b"\0" in directory for directory in encoded):
+        raise ValueError("embedded null byte in plugin path")
+
+    cdef NCPluginList paths
+    cdef size_t i
+    paths.ndirs = len(encoded)
+    paths.dirs = NULL
+    if paths.ndirs:
+        paths.dirs = <char **>PyMem_Malloc(paths.ndirs * sizeof(char *))
+        if paths.dirs == NULL:
+            raise MemoryError()
+    try:
+        for i in range(paths.ndirs):
+            paths.dirs[i] = encoded[i]
+        _ensure_nc_success(nc_plugin_path_set(&paths))
+    finally:
+        PyMem_Free(paths.dirs)
 
 
 def get_alignment():
@@ -5234,7 +5292,6 @@ rename a `Variable` attribute named `oldname` to `newname`."""
         return data
 
     def _toma(self,data):
-        cdef int ierr, no_fill
         # if attribute _Unsigned is "true", and variable has signed integer
         # dtype, return view with corresponding unsigned dtype (issues #656,
         # #794)
@@ -5242,8 +5299,9 @@ rename a `Variable` attribute named `oldname` to `newname`."""
         is_unsigned = getattr(self, '_Unsigned', False) in ["True","true"]
         is_unsigned_int = is_unsigned and data.dtype.kind == 'i'
         if self.scale and is_unsigned_int:  # only do this if autoscale option is on.
-            dtype_unsigned_int='%su%s' % (data.dtype.byteorder,data.dtype.itemsize)
-            data = data.view(dtype_unsigned_int)
+            data = data.view('%su%s' % (data.dtype.byteorder, data.dtype.itemsize))
+            # Attributes are cast to self.dtype, but scalar reads can be native-endian.
+            dtype_unsigned_int = data.dtype.newbyteorder(self.dtype.byteorder)
         # private function for creating a masked array, masking missing_values
         # and/or _FillValues.
         totalmask = numpy.zeros(data.shape, numpy.bool_)
@@ -5294,20 +5352,10 @@ rename a `Variable` attribute named `oldname` to `newname`."""
                 if fill_value is None:
                     fill_value = fval
                 totalmask += mask
-        # issue 209: don't return masked array if variable filling
-        # is disabled.
+        # no _FillValue, use the default fill value unless this is a byte
+        # variable (issue #209). This is done even if variable filling is
+        # disabled (issue #972).
         else:
-            if _nclibversion < Version('4.5.1') and\
-                self._grp.file_format.startswith('NETCDF3'):
-                # issue #908: no_fill not correct for NETCDF3 files before 4.5.1
-                # before 4.5.1 there was no way to turn off filling on a
-                # per-variable basis for classic files.
-                no_fill=0
-            else:
-                with nogil:
-                    ierr = nc_inq_var_fill(self._grpid,self._varid,&no_fill,NULL)
-                _ensure_nc_success(ierr)
-            # if no_fill is not 1, and not a byte variable, then use default fill value.
             # from http://www.unidata.ucar.edu/software/netcdf/docs/netcdf-c/Fill-Values.html#Fill-Values
             # "If you need a fill value for a byte variable, it is recommended
             # that you explicitly define an appropriate _FillValue attribute, as
@@ -5320,8 +5368,10 @@ rename a `Variable` attribute named `oldname` to `newname`."""
             # small to assume one of the values should appear as a missing
             # value unless a _FillValue attribute is set explicitly."
             # (do this only for non-vlens, since vlens don't have a default _FillValue)
-            if not self._isvlen and (no_fill != 1 or self.dtype.str[1:] not in ['u1','i1']):
+            if not self._isvlen and self.dtype.str[1:] not in ['u1','i1']:
                 fillval = numpy.array(default_fillvals[self.dtype.str[1:]],self.dtype)
+                if self.scale and is_unsigned_int and self.dtype.itemsize > 1:
+                    fillval = fillval.view(dtype_unsigned_int)
                 has_fillval = data == fillval
                 # if data is an array scalar, has_fillval will be a boolean.
                 # in that case convert to an array.
@@ -5385,7 +5435,9 @@ rename a `Variable` attribute named `oldname` to `newname`."""
         # if all else fails, use default _FillValue as fill_value
         # for masked array.
         if fill_value is None:
-            fill_value = default_fillvals[self.dtype.str[1:]]
+            fill_value = numpy.array(default_fillvals[self.dtype.str[1:]],self.dtype)
+            if self.scale and is_unsigned_int:
+                fill_value = fill_value.view(dtype_unsigned_int)
         # create masked array with computed mask
         masked_values = bool(totalmask.any())
         if masked_values:
@@ -7528,22 +7580,35 @@ days since 2000-01-01
         # Override units if units is specified.
         self.units = units or time.units
 
-        # Reference date to compute the difference between different time units.
+        # Reference dates to compute the difference between different time units.
         ref_date = datetime.datetime(1900,1,1)
+        ref_date2 = datetime.datetime(2000,1,1)
         ref_num = date2num(ref_date, self.units, self.calendar)
+        ref_num2 = date2num(ref_date2, self.units, self.calendar)
 
-        # Create delta vector: delta = ref_num(ref_date) - num(ref_date)
-        # So that ref_num(date) = num(date) + delta
-        self.__delta = numpy.empty(len(self), time.dtype)
-
-        i0 = 0; i1 = 0
-        for i,v in enumerate(self._recVar):
-            n = self._recLen[i] # Length of time vector.
+        # Create scale and delta vectors so that
+        # ref_num(date) = num(date) * scale + delta, where scale converts
+        # between time steps (e.g. hours and days) and
+        # delta = ref_num(ref_date) - num(ref_date) * scale
+        scales = []
+        deltas = []
+        for v in self._recVar:
             num = date2num(ref_date, v.units, self.calendar)
-            i1 += n
-            self.__delta[i0:i1] = ref_num - num
-            i0 += n
+            num2 = date2num(ref_date2, v.units, self.calendar)
+            scale = (ref_num2 - ref_num) / (num2 - num)
+            scales.append(scale)
+            deltas.append(ref_num - num * scale)
+        if all(scale == 1 for scale in scales):
+            # same time step in all files, only the reference dates differ
+            self.__scale = None
+            self.__delta = numpy.empty(len(self), time.dtype)
+        else:
+            self.__scale = numpy.repeat(scales, self._recLen)
+            self.__delta = numpy.empty(len(self), numpy.float64)
+        self.__delta[:] = numpy.repeat(deltas, self._recLen)
 
 
     def __getitem__(self, elem):
-        return self.__time[elem] + self.__delta[elem]
+        if self.__scale is None:
+            return self.__time[elem] + self.__delta[elem]
+        return self.__time[elem] * self.__scale[elem] + self.__delta[elem]
