@@ -21,6 +21,13 @@
    quantizing. Applying masks and scaling could silently change the data.
  * Fix IndexError when writing with a negative step on one axis and an
    integer index on another (e.g. v[1, ::-1] = data) (issue #1533).
+ * Fix heap buffer overflow when reading compound variables or attributes whose
+   numpy dtype does not have the same size and offsets as the type in the netcdf-c
+   library (e.g. HDF5 files with fixed-length string members). Such types are
+   now treated as unsupported (variables are skipped with a warning, reading
+   attributes raises KeyError). Also raise ValueError when creating a variable
+   with a CompoundType from another Dataset whose size does not match, and convert
+   packed structured arrays to the aligned layout when writing compound attributes.
  * Don't mask the default fill value (-127 or 255) when reading byte variables that
    have no _FillValue attribute. This was broken in version 1.5.3 (issue #1545).
    To store masked data in a byte variable, set fill_value when creating the variable.
