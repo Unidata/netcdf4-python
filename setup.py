@@ -473,6 +473,11 @@ if 'sdist' not in sys.argv[1:] and 'clean' not in sys.argv[1:] and '--version' n
     # set language_level directive to 3
     for e in ext_modules:
         e.cython_directives = {'language_level': "3"} #
+        if sysconfig.get_config_var("Py_GIL_DISABLED"):
+            # declare that the extension module can run without the GIL, so importing
+            # it doesn't enable the GIL on free-threaded builds (needs Cython >= 3.1,
+            # which free-threaded builds require anyway)
+            e.cython_directives['freethreading_compatible'] = True
 else:
     ext_modules = None
 

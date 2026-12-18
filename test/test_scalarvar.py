@@ -5,6 +5,7 @@ import tempfile
 from numpy.testing import assert_almost_equal
 import netCDF4
 import math
+import numpy as np
 
 VAR_NAME='temp'
 VAR_TYPE='f4'
@@ -52,6 +53,20 @@ class ScalarVariableTestCase(unittest.TestCase):
         # check result of getValue and slice
         assert_almost_equal(vg.getValue(), VAR_VAL, decimal=6)
         assert_almost_equal(vg[:], VAR_VAL, decimal=6)
+        # issue #1531: integer indexing not allowed for assignment
+        # to scalar variables (consistent with numpy 0-d arrays).
+        for key in (-2000, -2, -1, 0, 1, 2, 2000, np.int64(0), (0,), [0],
+                    np.array([0])):
+            with self.assertRaises(IndexError):
+                v[key] = 9
+        assert_almost_equal(v[...], VAR_VAL, decimal=6)
+        # allowed methods of assignment
+        v[...] = 1.0
+        assert_almost_equal(v[...], 1.0, decimal=6)
+        v[()] = 2.0
+        assert_almost_equal(v[...], 2.0, decimal=6)
+        v.assignValue(3.0)
+        assert_almost_equal(v[...], 3.0, decimal=6)
         f.close()
 
 if __name__ == '__main__':

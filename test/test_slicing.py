@@ -269,5 +269,27 @@ class VariablesTestCase(unittest.TestCase):
             v[:] = np.ones((5,1,5)) # fails (before PR #1084)
             v[:] = np.ones((5,5,1)) # fails (before PR #1084)
 
+    def test_issue1533(self):
+        # negative stride combined with an integer index on another axis
+        with Dataset(self.file, "w") as nc:
+            nc.createDimension("y", 3)
+            nc.createDimension("x", 5)
+            nc.createDimension("z", 4)
+            v = nc.createVariable("v", "i4", ("y", "x"))
+            v[:] = 0
+            v[1, ::-1] = np.arange(5)
+            assert_array_equal(v[1], np.arange(5)[::-1])
+            v[::-1, 2] = np.arange(3)
+            assert_array_equal(v[:, 2], np.arange(3)[::-1])
+            v[2, 3:0:-2] = [7, 8]
+            assert_array_equal(v[2, [1, 3]], [8, 7])
+            w = nc.createVariable("w", "i4", ("y", "x", "z"))
+            w[:] = 0
+            data = np.arange(15).reshape(3, 5)
+            w[::-1, :, 2] = data
+            assert_array_equal(w[:, :, 2], data[::-1])
+            w[1, ::-1, ::-1] = np.arange(20).reshape(5, 4)
+            assert_array_equal(w[1], np.arange(20).reshape(5, 4)[::-1, ::-1])
+
 if __name__ == '__main__':
     unittest.main()

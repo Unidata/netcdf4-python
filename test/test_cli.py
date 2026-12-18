@@ -61,7 +61,7 @@ def test_ncinfo_group_dimension(tmp_path, monkeypatch, capsys):
     assert "name = 'x', size = 7" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("chunk", [None, 0, 5])
+@pytest.mark.parametrize("chunk", [None, -1, 0, 5])
 def test_nc4tonc3_chunk(tmp_path, chunk, monkeypatch):
     source = str(tmp_path / "source.nc")
     destination = str(tmp_path / "destination.nc")
@@ -82,3 +82,77 @@ def test_nc4tonc3_chunk(tmp_path, chunk, monkeypatch):
         else:
            assert dataset.file_format == "NETCDF3_64BIT"
         np.testing.assert_array_equal(dataset.variables["values"][:], values)
+
+
+@pytest.mark.parametrize("chunk", [-1, 0, 2, 3, 10])
+@pytest.mark.parametrize("istart, istop, expected", [
+    (3, 7, np.arange(3, 7)),
+    (7, 12, np.arange(7, 10)),
+    (10, 12, np.arange(0)),
+    (0, -1, np.arange(10)),
+    (4, -1, np.arange(4, 10)),
+])
+def test_nc3tonc4_record_range(tmp_path, chunk, istart, istop, expected, monkeypatch):
+    source = str(tmp_path / "source.nc")
+    destination = str(tmp_path / "destination.nc")
+    with Dataset(source, "w", format="NETCDF3_CLASSIC") as dataset:
+        dataset.createDimension("record", None)
+        dataset.createVariable("values", "i4", ("record",))[:] = np.arange(10)
+    monkeypatch.setattr(sys, "argv", [
+        "nc3tonc4", "--quiet=1", "--chunk=%s" % chunk,
+        "--istart=%s" % istart, "--istop=%s" % istop, source, destination,
+    ])
+    utils.nc3tonc4()
+    with Dataset(destination) as dataset:
+        assert len(dataset.dimensions["record"]) == len(expected)
+        np.testing.assert_array_equal(dataset.variables["values"][:], expected)
+
+
+@pytest.mark.parametrize("command, source_format, options", [
+    (utils.nc3tonc4, "NETCDF3_CLASSIC", ["--unpackshort=0"]),
+    (utils.nc4tonc3, "NETCDF4_CLASSIC", []),
+])
+@pytest.mark.parametrize("chunk", [0, 2])
+def test_converter_preserves_stored_values(command, source_format, options, chunk,
+                                           tmp_path, monkeypatch):
+    source = str(tmp_path / "source.nc")
+    destination = str(tmp_path / "destination.nc")
+    values = np.array([1, 2, 3, -1, -9999], dtype="i2")
+    with Dataset(source, "w", format=source_format) as dataset:
+        dataset.createDimension("record", None)
+        var = dataset.createVariable("values", "i2", ("record",), fill_value=-9999)
+        var[:] = values
+        var.valid_min = np.int16(0)
+        var.scale_factor = np.float32(0.001)
+        var.add_offset = np.float32(100000)
+
+    monkeypatch.setattr(sys, "argv", [
+        command.__name__, "--quiet=1", f"--chunk={chunk}", *options, source, destination,
+    ])
+    command()
+    with Dataset(destination) as dataset:
+        var = dataset.variables["values"]
+        np.testing.assert_array_equal(var[:].mask, [False, False, False, True, True])
+        var.set_auto_maskandscale(False)
+        np.testing.assert_array_equal(var[:], values)
+
+
+def test_nc3tonc4_unpacks_and_quantizes(tmp_path, monkeypatch):
+    source = str(tmp_path / "source.nc")
+    destination = str(tmp_path / "destination.nc")
+    with Dataset(source, "w", format="NETCDF3_CLASSIC") as dataset:
+        dataset.createDimension("x", 3)
+        var = dataset.createVariable("temperature", "i2", ("x",), fill_value=-9999)
+        var[:] = [1, 7, -9999]
+        var.scale_factor = np.float32(0.125)
+        var.add_offset = np.float32(10)
+
+    monkeypatch.setattr(sys, "argv", [
+        "nc3tonc4", "--quiet=1", "--quantize=temperature=0", source, destination,
+    ])
+    utils.nc3tonc4()
+    with Dataset(destination) as dataset:
+        var = dataset.variables["temperature"]
+        assert var.dtype == np.dtype("f4")
+        np.testing.assert_array_equal(var[:2], [10, 11])
+        assert np.ma.is_masked(var[2])

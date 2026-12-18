@@ -52,6 +52,11 @@ jobs:
 
     - name: Tests
       run: |
+        if [ "${{ matrix.python-version[0] }}" == "python-freethreading" ]; then
+           # keep the GIL disabled even if a dependency (e.g. cftime) doesn't
+           # declare free-threading support yet
+           export PYTHON_GIL=0
+        fi
         if [ "$RUNNER_OS" == "Windows" ]; then
            export HDF5_PLUGIN_PATH="${CONDA_PREFIX}\\Library\\hdf5\\lib\\plugin"
         else
@@ -61,6 +66,11 @@ jobs:
 
   run-mpi:
     runs-on: ${{ matrix.os }}
+    env:
+      # Don't let Open MPI use UCX. Some runners have an Azure network adapter
+      # (mana_0) that UCX fails to open, and then all communication fails.
+      OMPI_MCA_pml: ob1
+      OMPI_MCA_btl: self,sm,tcp
     strategy:
       matrix:
         python-version: [ "3.12" ]
@@ -79,9 +89,10 @@ jobs:
       with:
         environment-name: TEST
         init-shell: bash
+        # the solver prefers libnetcdf 4.10.0, which was packaged without the filter plugins
         create-args: >-
           python=${{ matrix.python-version }}
-          numpy cython pip pytest openmpi mpi4py hdf5=*=mpi* libnetcdf=*=mpi* cftime zlib certifi typing-extensions
+          numpy cython pip pytest openmpi mpi4py hdf5=*=mpi* libnetcdf=4.10.1=mpi* cftime zlib certifi typing-extensions
           --channel conda-forge
 
     - name: Install netcdf4-python with mpi
@@ -92,7 +103,9 @@ jobs:
 
     - name: Tests
       run: |
-        cd test && python run_all.py
+        export HDF5_PLUGIN_PATH="${CONDA_PREFIX}/lib/hdf5/plugin/"
+        cd test
+        python run_all.py || exit 1
         cd ../examples
         export PATH="${CONDA_PREFIX}/bin:${CONDA_PREFIX}/Library/bin:$PATH"
         which mpirun
