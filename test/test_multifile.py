@@ -1,4 +1,4 @@
-from netCDF4 import Dataset, MFDataset, MFTime
+from netCDF4 import Dataset, MFDataset, MFTime, date2index
 import numpy as np
 from numpy.random import seed, randint
 from numpy.testing import assert_array_equal, assert_equal
@@ -188,6 +188,7 @@ class MixedTimeUnitsTestCase(unittest.TestCase):
             assert_equal(T[4], 32)
             T = MFTime(ds.variables['time'], units='hours since 2000-01-01')
             assert_array_equal(T[:], [0, 24, 48, 744, 768, 792])
+            assert_equal(date2index(datetime.datetime(2000, 2, 2), T), 4)
 
 
 if __name__ == '__main__':

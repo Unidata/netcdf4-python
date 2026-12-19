@@ -195,7 +195,7 @@ default_fillvals: dict[str, int | float | str]
 # cftime are completed these should be removed.
 def date2index(
     dates: dt.datetime | cftime.datetime | Sequence[dt.datetime | cftime.datetime] | DateTimeArray,
-    nctime: Variable,
+    nctime: Variable | MFTime,
     calendar: CalendarType | str | None = None,
     select: Literal["exact", "before", "after", "nearest"] = "exact",
     has_year_zero: bool | None = None,
@@ -680,8 +680,8 @@ class _Variable:
     def __len__(self) -> int: ...
 
 class MFTime(_Variable):
-    calendar: CalendarType | None
-    units: str | None
+    calendar: CalendarType | str
+    units: str
 
     def __init__(self, time: Variable, units: str | None = None, calendar: CalendarType | str | None = None): ...
     def __getitem__(self, elem: Any) -> np.ndarray: ...
