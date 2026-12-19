@@ -703,9 +703,11 @@ def _nc4tonc3(filename4,filename3,clobber=False,nchunk=10,quiet=False,format='NE
         #for attname in ncvar.ncattrs():
         #    if attname == '_FillValue': continue
         #    setattr(var,attname,getattr(ncvar,attname))
-        # Copy stored values without applying masks or rounding through floats.
+        # Copy stored values without masking, scaling or decoding character arrays.
         ncvar.set_auto_maskandscale(False)
         var.set_auto_maskandscale(False)
+        ncvar.set_auto_chartostring(False)
+        var.set_auto_chartostring(False)
         # fill variables with data.
         if hasunlimdim: # has an unlim dim, loop over unlim dim index.
             # range to copy
@@ -894,6 +896,8 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
         if not dounpackshort and lsd is None:
             ncvar.set_auto_maskandscale(False)
             var.set_auto_maskandscale(False)
+            ncvar.set_auto_chartostring(False)
+            var.set_auto_chartostring(False)
         # fill variables with data.
         if hasunlimdim: # has an unlim dim, loop over unlim dim index.
             # range to copy
