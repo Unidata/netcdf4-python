@@ -76,6 +76,31 @@ class VariablesTestCase(unittest.TestCase):
         # Remove the temporary files
         os.remove(self.file)
 
+    def test_string_index_lists(self):
+        with Dataset(self.file, 'r+') as f:
+            variable = f.variables['data']
+            original = variable[:]
+            for index in (['1'], ['1', '2'], [b'1', b'2'], [1, '2']):
+                with self.subTest(index=index):
+                    with self.assertRaises(IndexError):
+                        variable[index]
+                    with self.assertRaises(IndexError):
+                        variable[index] = -999
+            assert_array_equal(variable[:], original)
+            assert_array_equal(variable[[1, 2]], original[[1, 2]])
+            assert_array_equal(variable['1', '2'], original[1, 2])
+
+    def test_string_scalar_index(self):
+        with Dataset(self.file, 'r+') as f:
+            variable = f.variables['data']
+            expected = variable[:]
+            assert_array_equal(variable['-1'], expected[-1])
+            assert_array_equal(variable['02'], expected[2])
+            variable['02'] = -999
+            expected[2] = -999
+        with Dataset(self.file) as f:
+            assert_array_equal(f.variables['data'][:], expected)
+
     def test_float_scalar_get(self):
         with Dataset(self.file) as f:
             variable = f.variables['data']

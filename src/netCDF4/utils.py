@@ -195,9 +195,11 @@ def _StartCountStride(elem, shape, dimensions=None, grp=None, datashape=None,\
     # When a single array or (non-tuple) sequence of integers is given
     # as a slice, assume it applies to the first dimension,
     # and use ellipsis for remaining dimensions.
-    if np.iterable(elem):
+    # Keep scalar strings intact for int() below and validate lists of
+    # strings as a single array index (issue #1350).
+    if np.iterable(elem) and not isinstance(elem, (str, bytes)):
         if type(elem) == np.ndarray or (type(elem) != tuple and \
-            np.array([_is_int(e) for e in elem]).all()):
+            np.array([isinstance(e, (str, bytes)) or _is_int(e) for e in elem]).all()):
             elem = [elem]
             for n in range(len(elem)+1,nDims+1):
                 elem.append(slice(None,None,None))
