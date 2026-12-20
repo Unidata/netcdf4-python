@@ -1,5 +1,7 @@
  version 1.7.6 (not yet released)
  ================================
+ * Allow mode flag (`extra_mode_flag` Dataset kwarg) to be passed to nc_open() to support 
+ additional dispatch layers available via the NetCDF Expansion Pack (NEP) (issue #1490).
  * Add get_plugin_path and set_plugin_path to configure compression plugin
    directories with netCDF-C 4.9.3 or later (issue #1392).
  * Mask unwritten values in signed 16-, 32- and 64-bit integer variables
