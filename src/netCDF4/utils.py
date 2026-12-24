@@ -255,16 +255,13 @@ def _StartCountStride(elem, shape, dimensions=None, grp=None, datashape=None,\
                dimensions is not None and grp is not None:
                 # convert strided slice to integer sequence if possible
                 # (this will avoid nc_get_vars, which is slow - issue #680).
-                start = e.start if e.start is not None else 0
-                step = e.step
-                if e.stop is None and dimensions is not None and grp is not None:
-                    stop = len(_find_dim(grp, dimensions[i]))
-                else:
-                    stop = e.stop
-                    if stop < 0:
-                        stop = len(_find_dim(grp, dimensions[i])) + stop
                 try:
-                    ee = np.arange(start,stop,e.step)
+                    length = len(_find_dim(grp, dimensions[i]))
+                    if unlim and e.stop is not None:
+                        # writing can extend an unlimited dimension.
+                        length = max(length, e.stop)
+                    # indices() resolves negative and out of range bounds.
+                    ee = np.arange(*e.indices(length))
                     if len(ee) > 0:
                         e = ee
                 except:
