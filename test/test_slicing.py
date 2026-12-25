@@ -291,5 +291,26 @@ class VariablesTestCase(unittest.TestCase):
             w[1, ::-1, ::-1] = np.arange(20).reshape(5, 4)
             assert_array_equal(w[1], np.arange(20).reshape(5, 4)[::-1, ::-1])
 
+    def test_open_ended_write_unlimited(self):
+        # v[-1:] = [x] wrote nothing and v[-2:] = [x, y] raised an error
+        # along an unlimited dimension.
+        slices = [np.s_[-1:], np.s_[-2:], np.s_[-3::2], np.s_[::2], np.s_[1::2],
+                  np.s_[::-2], np.s_[-2::-1], np.s_[2:]]
+        with Dataset(self.file, "w") as nc:
+            nc.createDimension("t", None)
+            nc.createDimension("x", 2)
+            v = nc.createVariable("v", "i4", ("t", "x"))
+            for s in slices:
+                expected = np.arange(12).reshape(6, 2)
+                v[:] = expected
+                data = -1 - np.arange(expected[s].size).reshape(expected[s].shape)
+                v[s] = data
+                expected[s] = data
+                assert_array_equal(v[:], expected)
+            # writing more data than fits still extends the dimension.
+            v[4:] = np.arange(8).reshape(4, 2)
+            assert_array_equal(v[4:], np.arange(8).reshape(4, 2))
+            assert len(nc.dimensions["t"]) == 8
+
 if __name__ == '__main__':
     unittest.main()
