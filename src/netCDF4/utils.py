@@ -455,12 +455,17 @@ Boolean array must have the same shape as the data along this dimension."""
                 length = e.stop
             elif unlim and e.stop is None and datashape != ():
                 try:
-                    if e.start is None:
-                        length = datashape[i]
-                    else:
-                        length = e.start+datashape[i]
+                    nwrite = datashape[i]
                 except IndexError:
                     raise IndexError("shape of data does not conform to slice")
+                first = e.start if e.start is not None else 0
+                if first < 0 or len(range(*e.indices(shape[i]))) == nwrite:
+                    # a negative start counts from the current end
+                    length = shape[i]
+                elif e.step is not None and e.step > 1 and nwrite:
+                    length = first+(nwrite-1)*e.step+1
+                else:
+                    length = first+nwrite
             else:
                 if unlim and datashape == () and len(dim) == 0:
                     # writing scalar along unlimited dimension using slicing
