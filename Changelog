@@ -1,3 +1,12 @@
+ version 1.7.7 (not yet released)
+ ================================
+ * Fix file names with non-ASCII characters on Windows (with netcdf-c >= 4.9).
+   Files were written under a garbled name, or not found, because the name was
+   passed to netcdf-c in UTF-8 instead of the ANSI code page (issues #941, #1482).
+   Names that the code page does not contain now raise UnicodeEncodeError. Files
+   that earlier versions wrote under a garbled name are no longer found under the
+   intended name. Rename them, or read them with encoding='utf-8'.
+
  version 1.7.6 (not yet released)
  ================================
  * Add get_plugin_path and set_plugin_path to configure compression plugin
