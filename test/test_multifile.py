@@ -189,6 +189,18 @@ class MixedTimeUnitsTestCase(unittest.TestCase):
             T = MFTime(ds.variables['time'], units='hours since 2000-01-01')
             assert_array_equal(T[:], [0, 24, 48, 744, 768, 792])
 
+        # Both files count whole days, but the second starts at noon.
+        with Dataset(self.files[1], 'a') as f:
+            time = f.variables['time']
+            time.units = 'days since 2000-02-01 12:00:00'
+            time[:] = [0, 1, 2]
+        with MFDataset(self.files) as ds:
+            T = MFTime(ds.variables['time'])
+            assert_array_equal(T[:], [0, 1, 2, 31.5, 32.5, 33.5])
+            assert_equal(T[3], 31.5)
+            T = MFTime(ds.variables['time'], units='days since 2000-02-01 12:00:00')
+            assert_array_equal(T[:], [-31.5, -30.5, -29.5, 0, 1, 2])
+
 
 if __name__ == '__main__':
     unittest.main()
