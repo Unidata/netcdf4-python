@@ -7433,22 +7433,6 @@ class _Variable:
             step = stride[0]
             stop = sta + count[0] * step
 
-            # Build a list representing the concatenated list of all records in
-            # the MFVariable variable set. The list is composed of 2-elem lists
-            # each holding:
-            #  the record index inside the variables, from 0 to n
-            #  the index of the Variable instance to which each record belongs
-            idx = []    # list of record indices
-            vid = []    # list of Variable indices
-            for n in range(nv):
-                k = self._recLen[n]     # number of records in this variable
-                idx.extend(range(k))
-                vid.extend([n] * k)
-
-            # Merge the two lists to get a list of 2-elem lists.
-            # Slice this list along the first dimension.
-            lst = list(zip(idx, vid)).__getitem__(slice(sta, stop, step))
-
             # Rebuild the slicing expression for dimensions 1 and ssq.
             newSlice = [slice(None, None, None)]
             for n in range(1, len(start)):   # skip dimension 0
@@ -7459,12 +7443,14 @@ class _Variable:
             # in a list of arrays.
             lstArr = []
             ismasked = False
+            # Track the next selected record in global coordinates. A stride
+            # can cross a file boundary or skip entire files.
+            first = sta
+            offset = 0
             for n in range(nv):
-                # Get the list of indices for variable 'n'.
-                idx = [i for i,numv in lst if numv == n]
-                if idx:
-                    # Rebuild slicing expression for dimension 0.
-                    newSlice[0] = slice(idx[0], idx[-1] + 1, step)
+                end = offset + self._recLen[n]
+                if first < end:
+                    newSlice[0] = slice(first - offset, min(stop, end) - offset, step)
                     # Extract records from the var, and append them to a list
                     # of arrays.
                     dat = Variable.__getitem__(self._recVar[n],tuple(newSlice))
@@ -7472,6 +7458,10 @@ class _Variable:
                         ismasked=True
                         fill_value = dat.fill_value
                     lstArr.append(dat)
+                    first += ((end - first + step - 1) // step) * step
+                    if first >= stop:
+                        break
+                offset = end
             if ismasked:
                 lstArr = ma.concatenate(lstArr)
             else:
