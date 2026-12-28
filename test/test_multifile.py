@@ -50,6 +50,9 @@ class VariablesTestCase(unittest.TestCase):
         f.set_always_mask(False)
         assert f.history == 'created today'
         assert_array_equal(np.arange(0,nx),f.variables['x'][:])
+        # Keep the global stride across file boundaries, including files
+        # with no selected records.
+        assert_array_equal(f.variables['x'][8:94:17], np.arange(8,94,17))
         varin = f.variables['data']
         datin = varin[:]
         assert isinstance(data, np.ma.masked_array)
