@@ -7601,7 +7601,11 @@ days since 2000-01-01
         if all(scale == 1 for scale in scales):
             # same time step in all files, only the reference dates differ
             self.__scale = None
-            self.__delta = numpy.empty(len(self), time.dtype)
+            # Integer timestamps can have fractional offsets between epochs.
+            dtype = time.dtype
+            if numpy.issubdtype(dtype, numpy.integer) and any(d != int(d) for d in deltas):
+                dtype = numpy.float64
+            self.__delta = numpy.empty(len(self), dtype)
         else:
             self.__scale = numpy.repeat(scales, self._recLen)
             self.__delta = numpy.empty(len(self), numpy.float64)
