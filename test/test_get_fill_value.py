@@ -18,6 +18,8 @@ class TestGetFillValue(unittest.TestCase):
         v = f.createVariable('float_var',np.float64,dim,fill_value=fill_val)
         # test fill_value='default' option (issue #1374)
         v2 = f.createVariable('float_var2',np.float64,dim,fill_value='default')
+        v3 = f.createVariable('float32_var',np.float32,dim,fill_value='default')
+        v3[0] = 0.0
         f.close()
         
     def tearDown(self):
@@ -37,6 +39,11 @@ class TestGetFillValue(unittest.TestCase):
         assert_array_equal(fill_val, v.get_fill_value())
         v = f['float_var2']
         assert_array_equal(np.array(netCDF4.default_fillvals['f8']), v._FillValue)
+        # A measured zero must not be mistaken for an unwritten float32 value.
+        v = f['float32_var']
+        assert_array_equal(v._FillValue, netCDF4.default_fillvals['f4'])
+        assert_array_equal(np.ma.getmaskarray(v[:2]), [False, True])
+        self.assertEqual(v[0], 0.0)
         f.close()
 
 if __name__ == '__main__':

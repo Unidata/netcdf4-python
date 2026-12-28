@@ -4527,7 +4527,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                         _ensure_nc_success(ierr, extra_msg=error_info)
                 elif fill_value == 'default':
                     if self._isprimitive:
-                        fillval = numpy.array(default_fillvals[self.dtype.str[1:]])
+                        fillval = numpy.array(default_fillvals[self.dtype.str[1:]], self.dtype)
                         _set_att(self._grp, self._varid, '_FillValue',\
                                  fillval, xtype=xtype)
                     else:
