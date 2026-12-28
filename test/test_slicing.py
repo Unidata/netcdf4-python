@@ -291,5 +291,30 @@ class VariablesTestCase(unittest.TestCase):
             w[1, ::-1, ::-1] = np.arange(20).reshape(5, 4)
             assert_array_equal(w[1], np.arange(20).reshape(5, 4)[::-1, ::-1])
 
+    def test_strided_slice_without_nc_get_vars(self):
+        # slice bounds must follow the python rules when strided slices
+        # are converted to integer sequences.
+        data = np.arange(10)
+        slices = [np.s_[-4::2], np.s_[-4:-1:2], np.s_[-20:7:3], np.s_[-5:2:2],
+                  np.s_[::-3], np.s_[-2::-3], np.s_[8:-6:-2], np.s_[20::-4],
+                  np.s_[:-20:-2], np.s_[1:20:4]]
+        with Dataset(self.file, "w") as nc:
+            nc.createDimension("x", 10)
+            nc.createDimension("t", None)
+            for dim in ("x", "t"):
+                v = nc.createVariable("v" + dim, "i4", (dim,))
+                v[:] = data
+                for use_get_vars in (True, False):
+                    v.use_nc_get_vars(use_get_vars)
+                    for s in slices:
+                        assert_array_equal(v[s], data[s])
+                v[:] = 0
+                v[-4::2] = [1, 2]
+                assert_array_equal(v[:], [0, 0, 0, 0, 0, 0, 1, 0, 2, 0])
+            # writing past the end still extends an unlimited dimension.
+            v[8:14:2] = [3, 4, 5]
+            assert_array_equal(v[8::2], [3, 4, 5])
+            assert len(nc.dimensions["t"]) == 13
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,3 +1,8 @@
+ version 1.7.7 (not yet released)
+ ================================
+ * Fix strided slices with negative or out of range bounds (e.g. v[-4::2])
+   when nc_get_vars is not used. They raised an error or selected the wrong elements.
+
  version 1.7.6 (not yet released)
  ================================
  * Add get_plugin_path and set_plugin_path to configure compression plugin
