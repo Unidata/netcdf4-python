@@ -2371,7 +2371,7 @@ references to the parent Dataset or Group.
 **`_ncstring_attrs__`**: If `True`, all text attributes will be written as variable-length
 strings.
     """
-    cdef object __weakref__, _inmemory
+    cdef object __weakref__, _inmemory, _encoding
     cdef public int _grpid
     cdef public int _isopen
     cdef Py_buffer _buffer
@@ -2466,7 +2466,8 @@ strings.
         The Dataset can also be re-opened using this memory buffer.
 
         **`encoding`**: encoding used to encode filename string into bytes.
-        Default is None (`sys.getdefaultfileencoding()` is used).
+        Default is None (`sys.getfilesystemencoding()` is used, except for file names
+        on Windows, which netcdf-c >= 4.9 expects in the ANSI code page `mbcs`).
 
         **`parallel`**: open for parallel access using MPI (requires mpi4py and
         parallel-enabled netcdf-c and hdf5 libraries).  Default is `False`. If
@@ -2497,9 +2498,16 @@ strings.
             raise ValueError('diskless mode requires netcdf lib >= 4.2.1, you have %s' % __netcdf4libversion__)
         # convert filename into string (from os.path object for example),
         # encode into bytes.
+        filename_str = _tostr(filename)
         if encoding is None:
             encoding = sys.getfilesystemencoding()
-        bytestr = _strencode(_tostr(filename), encoding=encoding)
+            if (sys.platform == 'win32' and _nclibversion >= Version("4.9.0")
+                    and memory is None and '://' not in filename_str):
+                # netcdf-c reads file names in the ANSI code page on Windows, but
+                # sys.getfilesystemencoding() is 'utf-8' there since python 3.6.
+                encoding = 'mbcs'
+        self._encoding = encoding
+        bytestr = _strencode(filename_str, encoding=encoding)
         path = bytestr
 
         if memory is not None and mode not in ('r', 'w'):
@@ -2600,7 +2608,7 @@ strings.
                 with nogil:
                     ierr = nc_open(path, cmode, &grpid)
 
-        _ensure_nc_success(ierr, err_cls=OSError, filename=path)
+        _ensure_nc_success(ierr, err_cls=OSError, filename=filename_str)
 
         # data model and file format attributes
         self.data_model = _get_format(grpid)
@@ -2666,9 +2674,9 @@ strings.
         """**`filepath(self,encoding=None)`**
 
         Get the file system path (or the opendap URL) which was used to
-        open/create the Dataset. Requires netcdf >= 4.1.2.  The path
-        is decoded into a string using `sys.getfilesystemencoding()` by default, this can be
-        changed using the `encoding` kwarg.
+        open/create the Dataset. Requires netcdf >= 4.1.2.  By default, the path
+        is decoded into a string using the encoding with which the Dataset was
+        opened, this can be changed using the `encoding` kwarg.
         """
         if not __has_nc_inq_path__:
             raise NetCDF4MissingFeatureException("filepath method", "4.1.2")
@@ -2677,7 +2685,10 @@ strings.
         cdef size_t pathlen
         cdef char *c_path
         if encoding is None:
-            encoding = sys.getfilesystemencoding()
+            if self.parent is not None:
+                # a Group is in the same file as its parent.
+                return self.parent.filepath()
+            encoding = self._encoding or sys.getfilesystemencoding()
 
         with nogil:
             ierr = nc_inq_path(self._grpid, &pathlen, NULL)
