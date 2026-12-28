@@ -195,9 +195,11 @@ def _StartCountStride(elem, shape, dimensions=None, grp=None, datashape=None,\
     # When a single array or (non-tuple) sequence of integers is given
     # as a slice, assume it applies to the first dimension,
     # and use ellipsis for remaining dimensions.
-    if np.iterable(elem):
+    # Keep scalar strings intact for int() below and validate lists of
+    # strings as a single array index (issue #1350).
+    if np.iterable(elem) and not isinstance(elem, (str, bytes)):
         if type(elem) == np.ndarray or (type(elem) != tuple and \
-            np.array([_is_int(e) for e in elem]).all()):
+            np.array([isinstance(e, (str, bytes)) or _is_int(e) for e in elem]).all()):
             elem = [elem]
             for n in range(len(elem)+1,nDims+1):
                 elem.append(slice(None,None,None))
@@ -255,16 +257,13 @@ def _StartCountStride(elem, shape, dimensions=None, grp=None, datashape=None,\
                dimensions is not None and grp is not None:
                 # convert strided slice to integer sequence if possible
                 # (this will avoid nc_get_vars, which is slow - issue #680).
-                start = e.start if e.start is not None else 0
-                step = e.step
-                if e.stop is None and dimensions is not None and grp is not None:
-                    stop = len(_find_dim(grp, dimensions[i]))
-                else:
-                    stop = e.stop
-                    if stop < 0:
-                        stop = len(_find_dim(grp, dimensions[i])) + stop
                 try:
-                    ee = np.arange(start,stop,e.step)
+                    length = len(_find_dim(grp, dimensions[i]))
+                    if unlim and e.stop is not None:
+                        # writing can extend an unlimited dimension.
+                        length = max(length, e.stop)
+                    # indices() resolves negative and out of range bounds.
+                    ee = np.arange(*e.indices(length))
                     if len(ee) > 0:
                         e = ee
                 except:
@@ -708,9 +707,11 @@ def _nc4tonc3(filename4,filename3,clobber=False,nchunk=10,quiet=False,format='NE
         #for attname in ncvar.ncattrs():
         #    if attname == '_FillValue': continue
         #    setattr(var,attname,getattr(ncvar,attname))
-        # Copy stored values without applying masks or rounding through floats.
+        # Copy stored values without masking, scaling or decoding character arrays.
         ncvar.set_auto_maskandscale(False)
         var.set_auto_maskandscale(False)
+        ncvar.set_auto_chartostring(False)
+        var.set_auto_chartostring(False)
         # fill variables with data.
         if hasunlimdim: # has an unlim dim, loop over unlim dim index.
             # range to copy
@@ -899,6 +900,8 @@ def _nc3tonc4(filename3,filename4,unpackshort=True,
         if not dounpackshort and lsd is None:
             ncvar.set_auto_maskandscale(False)
             var.set_auto_maskandscale(False)
+            ncvar.set_auto_chartostring(False)
+            var.set_auto_chartostring(False)
         # fill variables with data.
         if hasunlimdim: # has an unlim dim, loop over unlim dim index.
             # range to copy
