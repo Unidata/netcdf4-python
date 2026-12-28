@@ -9,8 +9,8 @@
  * Fix strided slices with negative or out of range bounds (e.g. v[-4::2])
    when nc_get_vars is not used. They raised an error or selected the wrong elements.
 
- version 1.7.6 (not yet released)
- ================================
+ version 1.7.6 (tag v1.7.6rel)
+ =============================
  * Add get_plugin_path and set_plugin_path to configure compression plugin
    directories with netCDF-C 4.9.3 or later (issue #1392).
  * Mask unwritten values in signed 16-, 32- and 64-bit integer variables
