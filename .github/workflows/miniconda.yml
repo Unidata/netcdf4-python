@@ -65,9 +65,11 @@ jobs:
         pytest -s -rxs -v test
 
   run-nep:
-    # test udf_slot with the NetCDF Expansion Pack (NEP) format readers. The
-    # conda-forge package is only built for linux, and has no GRIB2 reader.
+    # test udf_slot with the NetCDF Expansion Pack (NEP) format readers. NEP is
+    # built from source, since the conda-forge package has no GRIB2 reader yet.
     runs-on: ubuntu-latest
+    env:
+      NEP_VERSION: 4.3.0
     defaults:
       run:
         shell: bash -l {0}
@@ -83,9 +85,29 @@ jobs:
         environment-name: TEST
         init-shell: bash
         create-args: >-
-          python=3.14 numpy cython pip setuptools pytest hdf5 libnetcdf nep
-          cftime zlib certifi typing-extensions
+          python=3.14 numpy cython pip setuptools pytest hdf5 libnetcdf
+          cftime zlib certifi typing-extensions cmake pkgconf nceplibs-g2c
           --channel conda-forge
+
+    - name: Build NEP
+      run: |
+        set -eo pipefail
+        curl -sSfL https://github.com/Intelligent-Data-Design-Inc/NEP/archive/refs/tags/v${NEP_VERSION}.tar.gz | tar xz -C "${RUNNER_TEMP}"
+        cmake -S "${RUNNER_TEMP}/NEP-${NEP_VERSION}" -B "${RUNNER_TEMP}/nep-build" \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_PREFIX_PATH="${CONDA_PREFIX}" \
+          -DCMAKE_INSTALL_PREFIX="${CONDA_PREFIX}" \
+          -DCMAKE_INSTALL_LIBDIR=lib \
+          -DCMAKE_INSTALL_RPATH="${CONDA_PREFIX}/lib" \
+          -DNEP_ENABLE_GRIB2=ON \
+          -DNEP_ENABLE_MMCIF=ON \
+          -DNEP_ENABLE_FORTRAN=OFF \
+          -DNEP_BUILD_DOCUMENTATION=OFF \
+          -DNEP_BUILD_EXAMPLES=OFF \
+          -DBUILD_TESTING=OFF
+        # only build the libraries, not NEP's own tests
+        cmake --build "${RUNNER_TEMP}/nep-build" --parallel 4 --target nep ncgrib2 ncmmcif
+        cmake --install "${RUNNER_TEMP}/nep-build"
 
     - name: Install netcdf4-python
       run: |
@@ -94,9 +116,10 @@ jobs:
 
     - name: Tests
       run: |
+        set -e
         export NCRCENV_RC="${CONDA_PREFIX}/share/.ncrc" # registers the NEP readers
-        # fail if the readers aren't found, instead of skipping the test
-        python -c "import sys; sys.path.insert(0, 'test'); import test_udf_slot; assert test_udf_slot.has_nep_mmcif"
+        # fail if the readers aren't found, instead of skipping the tests
+        PYTHONPATH=test python -c "import test_udf_slot as u, test_nep_grib2 as g; assert u.has_nep_mmcif and g.has_nep_grib2"
         pytest -s -rxs -v test/test_udf_slot.py test/test_nep_grib2.py
 
   run-mpi:
