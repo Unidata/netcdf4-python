@@ -85,8 +85,8 @@ jobs:
         environment-name: TEST
         init-shell: bash
         create-args: >-
-          python=3.14 numpy cython pip setuptools pytest hdf5 libnetcdf
-          cftime zlib certifi typing-extensions cmake pkgconf nceplibs-g2c
+          python=3.14 numpy cython pip setuptools pytest hdf5=*=nompi_* libnetcdf
+          cftime zlib certifi typing-extensions cmake pkgconf nceplibs-g2c jasper
           --channel conda-forge
 
     - name: Build NEP
