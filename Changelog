@@ -1,5 +1,8 @@
  version 1.7.7 (not yet released)
  ================================
+ * Add `udf_slot` Dataset kwarg to select a user-defined format (UDF) when opening
+   files that netcdf-c can't identify by their magic number, and `NEP_UDF_*` constants
+   for the formats in the NetCDF Expansion Pack (NEP). Requires netcdf-c >= 4.10.0 (issue #1490).
  * Fix file names with non-ASCII characters on Windows (with netcdf-c >= 4.9).
    Files were written under a garbled name, or not found, because the name was
    passed to netcdf-c in UTF-8 instead of the ANSI code page (issues #941, #1482).

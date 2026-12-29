@@ -63,6 +63,15 @@ static inline int nc_rc_set(const char* key, const char* value) { return NC_EINV
 static inline const char *nc_rc_get(const char* key) { return NULL; }
 #endif
 
+#if NC_VERSION_GE(4, 10, 0)
+#define HAS_UDF 1
+#else
+#define HAS_UDF 0
+/* nc_inq_user_format exists in some older versions, but with only 2 slots.
+ * Use a macro so that this doesn't clash with that declaration. */
+#define nc_inq_user_format(mode_flag, dispatch_table, magic_number) (NC_EINVAL)
+#endif
+
 #if NC_VERSION_GE(4, 4, 0)
 #include <netcdf_mem.h>
 #define HAS_NC_OPEN_MEM 1

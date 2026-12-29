@@ -85,9 +85,12 @@ types) are not supported.
 - [Parallel IO](#parallel-io)
 - [Dealing with strings](#dealing-with-strings)
 - [In-memory (diskless) Datasets](#in-memory-diskless-datasets)
+- [Support for complex numbers](#support-for-complex-numbers)
+- [Reading non-netCDF files (user-defined formats)](#reading-non-netcdf-files-user-defined-formats)
 
 All of the code in this tutorial is available in `examples/tutorial.py`, except
-the parallel IO example, which is in `examples/mpi_example.py`.
+the parallel IO example, which is in `examples/mpi_example.py`, and the example
+for user-defined formats, which needs extra software.
 Unit tests are in the `test` directory.
 
 ## Creating/Opening/Closing a netCDF file
@@ -1270,6 +1273,70 @@ Support for complex numbers is handled via the
 [`nc-complex`](https://github.com/PlasmaFAIR/nc-complex) library. See there for
 further details.
 
+## Reading non-netCDF files (user-defined formats)
+
+With version 4.10.0 or later of the netCDF C library, `Dataset` can read files
+that aren't netCDF, if a reader for the format is registered with the library as a
+[user-defined format](https://docs.unidata.ucar.edu/netcdf-c/current/user_defined_formats.html)
+(UDF). The contents are then available as dimensions, variables and attributes,
+just as for a netCDF file. The
+[NetCDF Expansion Pack](https://github.com/Intelligent-Data-Design-Inc/NEP) (NEP)
+provides read-only support for these formats:
+
+| Constant                   | Format                            |
+|----------------------------|-----------------------------------|
+| `NEP_UDF_GEOTIFF_BIGTIFF`  | GeoTIFF (BigTIFF files)           |
+| `NEP_UDF_GEOTIFF_STANDARD` | GeoTIFF (standard TIFF files)     |
+| `NEP_UDF_GRIB2`            | GRIB2 meteorological data         |
+| `NEP_UDF_FITS`             | FITS astronomical data            |
+| `NEP_UDF_CDF`              | NASA CDF space physics data       |
+| `NEP_UDF_PDS4`             | PDS4 planetary data               |
+| `NEP_UDF_DICOM`            | DICOM medical images              |
+| `NEP_UDF_PDB`              | PDB protein structures            |
+| `NEP_UDF_MMCIF`            | PDBx/mmCIF protein structures     |
+
+(`NEP_UDF_NXCDF` is for NEP's own netCDF-4/HDF5 backend.)
+Which of them are available depends on how NEP was built.
+
+NEP installs a file named `.ncrc` that tells the netCDF C library where to find the
+readers. Either add its contents to `~/.ncrc`, or set the environment variable
+`NCRCENV_RC` to its path. This must be done before `netCDF4` is imported. For
+example, if NEP was installed with conda:
+
+    export NCRCENV_RC=$CONDA_PREFIX/share/.ncrc
+
+NEP must use the same copy of the netCDF C library as `netCDF4`. It does if both are
+installed with conda, or built from source with the same library. It doesn't work with
+the binary wheels that `pip` installs, since they include their own copy.
+
+Most formats are recognized by the first few bytes of the file (the "magic number"),
+so nothing special is needed to open the file:
+
+```python
+nc = Dataset('gfs_sample.grb2')
+temp = nc['TMP'][:]
+```
+
+If the file doesn't start with a known magic number, opening it fails with an
+`Unknown file format` error. This is always the case for DICOM files, since their magic
+number isn't at the start of the file. Use the `udf_slot` keyword argument to select
+the format explicitly:
+
+```python
+nc = Dataset('image.dcm', udf_slot=netCDF4.NEP_UDF_DICOM)
+```
+
+The netCDF C library identifies each user-defined format by a slot number, and the
+`NEP_UDF_*` constants are the slot numbers used by NEP. For readers that aren't part of
+NEP, use the slot number that the reader was registered with. There are 10 slots in
+versions 4.10.0 and 4.10.1 of the library, and 64 in later versions.
+If no reader is registered for the slot, the error message is
+`Attempt to use feature that was not turned on when netCDF was built`. This usually
+means that the `.ncrc` file wasn't found, or that NEP was built without that reader.
+
+`udf_slot` can only be used with `mode='r'`, and not together with `diskless`,
+`memory` or `parallel`.
+
 
 **contact**: Jeffrey Whitaker <whitaker.jeffrey@gmail.com>
 
@@ -1293,6 +1360,7 @@ from .utils import (_StartCountStride, _quantize, _find_dim, _walk_grps,
                     _out_array_shape, _sortbylist, _tostr, _safecast, _is_int)
 import sys
 import functools
+import operator
 from typing import Union
 
 __version__ = "1.7.6"
@@ -1680,6 +1748,41 @@ if _nclibversion >= Version("4.6.2"):
     NC_PERSIST = 0x4000
 else:  # prior to 4.6.2 this flag doesn't work, so make the same as NC_DISKLESS
     NC_PERSIST = NC_DISKLESS
+
+# slot numbers of the user-defined formats (UDFs) provided by the NetCDF
+# Expansion Pack (NEP), names match those in nep.h.
+# Used with the udf_slot Dataset kwarg (requires netcdf-c >= 4.10.0).
+NEP_UDF_GEOTIFF_BIGTIFF = 0
+NEP_UDF_GEOTIFF_STANDARD = 1
+NEP_UDF_GRIB2 = 2
+NEP_UDF_FITS = 3
+NEP_UDF_CDF = 4
+NEP_UDF_PDS4 = 5
+NEP_UDF_DICOM = 6
+NEP_UDF_PDB = 7
+NEP_UDF_MMCIF = 8
+NEP_UDF_NXCDF = 9
+
+def _udf_mode_flag(slot):
+    """return the nc_open mode flag that selects user-defined format `slot`"""
+    if not HAS_UDF or _nclibversion < Version("4.10.0"):
+        raise NetCDF4MissingFeatureException("udf_slot", "4.10.0")
+    # netcdf-c 4.10.0 and 4.10.1 use one mode bit per slot (10 slots). Later
+    # versions use a flag (bit 6) plus a 6-bit slot number starting at bit 19
+    # (64 slots). Ask the library in use which flags it accepts, since it may
+    # not be the one we were compiled with: each value here is slot 1 in one
+    # encoding and invalid in the other.
+    one_bit_per_slot = nc_inq_user_format(0x0080, NULL, NULL) == NC_NOERR
+    slot_number_field = nc_inq_user_format(0x0040 | (1 << 19), NULL, NULL) == NC_NOERR
+    if one_bit_per_slot == slot_number_field:
+        raise RuntimeError("user-defined formats are not enabled in netCDF lib "
+                           f"{__netcdf4libversion__}, or use an unknown mode flag encoding")
+    bits = (6, 7, 16, 19, 20, 21, 22, 23, 24, 25)
+    nslots = len(bits) if one_bit_per_slot else 64
+    slot = operator.index(slot)
+    if not 0 <= slot < nslots:
+        raise ValueError(f"udf_slot must be between 0 and {nslots - 1}, got {slot}")
+    return 1 << bits[slot] if one_bit_per_slot else 0x0040 | (slot << 19)
 
 # next two lines do nothing, preserved for backwards compatibility.
 default_encoding = 'utf-8'
@@ -2382,11 +2485,13 @@ strings.
     def __init__(self, filename, mode='r', clobber=True, format='NETCDF4',
                      diskless=False, persist=False, keepweakref=False,
                      memory=None, encoding=None, parallel=False,
-                     comm=None, info=None, auto_complex=False, **kwargs):
+                     comm=None, info=None, auto_complex=False,
+                     udf_slot=None, **kwargs):
         """
         **`__init__(self, filename, mode="r", clobber=True, diskless=False,
         persist=False, keepweakref=False, memory=None, encoding=None,
-        parallel=False, comm=None, info=None, format='NETCDF4')`**
+        parallel=False, comm=None, info=None, format='NETCDF4',
+        auto_complex=False, udf_slot=None)`**
 
         `Dataset` constructor.
 
@@ -2480,6 +2585,15 @@ strings.
         means MPI_INFO_NULL will be used.  Ignored if `parallel=False`.
 
         **`auto_complex`**: if `True`, then automatically convert complex number types
+
+        **`udf_slot`**: slot number of the netcdf-c user-defined format (UDF) to open
+        the file with, such as the formats provided by the NetCDF Expansion Pack (NEP).
+        Only needed for files that netcdf-c can't identify by their magic number. Use
+        one of the `NEP_UDF_*` module constants for the NEP formats (for example
+        `NEP_UDF_MMCIF`). The UDF must be registered with netcdf-c (for NEP, via the
+        .ncrc file). Valid slots are 0-9 in netcdf-c 4.10.0 and 4.10.1, and 0-63 in
+        later versions. Only allowed with `mode='r'`, and not with `diskless`,
+        `memory` or `parallel`. Requires netcdf-c >= 4.10.0. Default `None`.
         """
         cdef int grpid, ierr, numgrps, numdims, numvars,
         cdef size_t initialsize
@@ -2561,6 +2675,15 @@ strings.
             cmode |= NC_DISKLESS
             if write_mode and persist:
                 cmode |= NC_WRITE | NC_PERSIST
+
+        # user-defined formats are only supported for plain
+        # read-only nc_open (cmode == NC_NOWRITE). Need to check read_mode
+        # too, since NC_CLOBBER (mode='w') is also zero.
+        if udf_slot is not None:
+            if not read_mode or cmode != NC_NOWRITE or memory is not None or parallel:
+                raise ValueError("udf_slot only allowed with mode='r', "
+                                 "and not with diskless, memory or parallel")
+            cmode |= _udf_mode_flag(udf_slot)
 
         if write_mode:
             _set_default_format(format=format)
