@@ -11,6 +11,8 @@
    intended name. Rename them, or read them with encoding='utf-8'.
  * Fix strided slices with negative or out of range bounds (e.g. v[-4::2])
    when nc_get_vars is not used. They raised an error or selected the wrong elements.
+ * Fix InvalidVersion error when using diskless=True with a development version
+   of netcdf-c.
 
  version 1.7.6 (tag v1.7.6rel)
  =============================

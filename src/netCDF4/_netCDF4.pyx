@@ -2607,7 +2607,7 @@ strings.
 
         # flag to indicate that Variables in this Dataset support orthogonal indexing.
         self.__orthogonal_indexing__ = True
-        if diskless and Version(__netcdf4libversion__) < Version('4.2.1'):
+        if diskless and _nclibversion < Version('4.2.1'):
             #diskless = False # don't raise error, instead silently ignore
             raise ValueError('diskless mode requires netcdf lib >= 4.2.1, you have %s' % __netcdf4libversion__)
         # convert filename into string (from os.path object for example),
