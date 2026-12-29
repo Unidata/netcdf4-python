@@ -19,6 +19,7 @@ class Test_Unsigned(unittest.TestCase):
     """
     def test_unsigned_default_fill(self):
         # Unwritten values still use the signed storage type's default (issue #1547).
+        dtype: str # otherwise mypy infers a dtype that createVariable doesn't accept (numpy >= 2.6)
         for dtype in ('i2', 'i4', 'i8', '>i2'):
             with self.subTest(dtype=dtype), tempfile.TemporaryDirectory() as tmp:
                 path = pathlib.Path(tmp) / 'unsigned.nc'
