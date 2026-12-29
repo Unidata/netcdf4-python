@@ -85,9 +85,12 @@ types) are not supported.
 - [Parallel IO](#parallel-io)
 - [Dealing with strings](#dealing-with-strings)
 - [In-memory (diskless) Datasets](#in-memory-diskless-datasets)
+- [Support for complex numbers](#support-for-complex-numbers)
+- [Reading non-netCDF files (user-defined formats)](#reading-non-netcdf-files-user-defined-formats)
 
 All of the code in this tutorial is available in `examples/tutorial.py`, except
-the parallel IO example, which is in `examples/mpi_example.py`.
+the parallel IO example, which is in `examples/mpi_example.py`, and the example
+for user-defined formats, which needs extra software.
 Unit tests are in the `test` directory.
 
 ## Creating/Opening/Closing a netCDF file
@@ -1269,6 +1272,70 @@ To write complex arrays directly, create the variable with datatype `"c8"` or
 Support for complex numbers is handled via the
 [`nc-complex`](https://github.com/PlasmaFAIR/nc-complex) library. See there for
 further details.
+
+## Reading non-netCDF files (user-defined formats)
+
+With version 4.10.0 or later of the netCDF C library, `Dataset` can read files
+that aren't netCDF, if a reader for the format is registered with the library as a
+[user-defined format](https://docs.unidata.ucar.edu/netcdf-c/current/user_defined_formats.html)
+(UDF). The contents are then available as dimensions, variables and attributes,
+just as for a netCDF file. The
+[NetCDF Expansion Pack](https://github.com/Intelligent-Data-Design-Inc/NEP) (NEP)
+provides read-only support for these formats:
+
+| Constant                   | Format                            |
+|----------------------------|-----------------------------------|
+| `NEP_UDF_GEOTIFF_BIGTIFF`  | GeoTIFF (BigTIFF files)           |
+| `NEP_UDF_GEOTIFF_STANDARD` | GeoTIFF (standard TIFF files)     |
+| `NEP_UDF_GRIB2`            | GRIB2 meteorological data         |
+| `NEP_UDF_FITS`             | FITS astronomical data            |
+| `NEP_UDF_CDF`              | NASA CDF space physics data       |
+| `NEP_UDF_PDS4`             | PDS4 planetary data               |
+| `NEP_UDF_DICOM`            | DICOM medical images              |
+| `NEP_UDF_PDB`              | PDB protein structures            |
+| `NEP_UDF_MMCIF`            | PDBx/mmCIF protein structures     |
+
+(`NEP_UDF_NXCDF` is for NEP's own netCDF-4/HDF5 backend.)
+Which of them are available depends on how NEP was built.
+
+NEP installs a file named `.ncrc` that tells the netCDF C library where to find the
+readers. Either add its contents to `~/.ncrc`, or set the environment variable
+`NCRCENV_RC` to its path. This must be done before `netCDF4` is imported. For
+example, if NEP was installed with conda:
+
+    export NCRCENV_RC=$CONDA_PREFIX/share/.ncrc
+
+NEP must use the same copy of the netCDF C library as `netCDF4`. It does if both are
+installed with conda, or built from source with the same library. It doesn't work with
+the binary wheels that `pip` installs, since they include their own copy.
+
+Most formats are recognized by the first few bytes of the file (the "magic number"),
+so nothing special is needed to open the file:
+
+```python
+nc = Dataset('gfs_sample.grb2')
+temp = nc['TMP'][:]
+```
+
+If the file doesn't start with a known magic number, opening it fails with an
+`Unknown file format` error. This is always the case for DICOM files, since their magic
+number isn't at the start of the file. Use the `udf_slot` keyword argument to select
+the format explicitly:
+
+```python
+nc = Dataset('image.dcm', udf_slot=netCDF4.NEP_UDF_DICOM)
+```
+
+The netCDF C library identifies each user-defined format by a slot number, and the
+`NEP_UDF_*` constants are the slot numbers used by NEP. For readers that aren't part of
+NEP, use the slot number that the reader was registered with. There are 10 slots in
+versions 4.10.0 and 4.10.1 of the library, and 64 in later versions.
+If no reader is registered for the slot, the error message is
+`Attempt to use feature that was not turned on when netCDF was built`. This usually
+means that the `.ncrc` file wasn't found, or that NEP was built without that reader.
+
+`udf_slot` can only be used with `mode='r'`, and not together with `diskless`,
+`memory` or `parallel`.
 
 
 **contact**: Jeffrey Whitaker <whitaker.jeffrey@gmail.com>
