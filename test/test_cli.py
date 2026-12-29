@@ -137,6 +137,37 @@ def test_converter_preserves_stored_values(command, source_format, options, chun
         np.testing.assert_array_equal(var[:], values)
 
 
+@pytest.mark.parametrize("command, source_format", [
+    (utils.nc3tonc4, "NETCDF3_CLASSIC"),
+    (utils.nc4tonc3, "NETCDF4_CLASSIC"),
+])
+@pytest.mark.parametrize("encoding, dimensions, values", [
+    ("bytes", ("width",), np.frombuffer(b"ABC\x00", dtype="S1")),
+    ("ascii", ("record", "width"), np.frombuffer(b"ABC\x00DEFG", dtype="S1").reshape(2, 4)),
+])
+def test_converter_preserves_characters(command, source_format, encoding, dimensions,
+                                       values, tmp_path, monkeypatch):
+    source = str(tmp_path / "source.nc")
+    destination = str(tmp_path / "destination.nc")
+    with Dataset(source, "w", format=source_format) as dataset:
+        dataset.createDimension("record", None)
+        dataset.createDimension("width", 4)
+        var = dataset.createVariable("label", "S1", dimensions)
+        var[:] = values
+        var._Encoding = encoding
+
+    monkeypatch.setattr(sys, "argv", [
+        command.__name__, "--quiet=1", "--chunk=1", source, destination,
+    ])
+    command()
+    with Dataset(destination) as dataset:
+        var = dataset.variables["label"]
+        assert var._Encoding == encoding
+        var.set_auto_chartostring(False)
+        var.set_auto_maskandscale(False)
+        np.testing.assert_array_equal(var[:], values)
+
+
 def test_nc3tonc4_unpacks_and_quantizes(tmp_path, monkeypatch):
     source = str(tmp_path / "source.nc")
     destination = str(tmp_path / "destination.nc")

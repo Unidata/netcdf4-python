@@ -1,7 +1,18 @@
- version 1.7.6 (not yet released)
+ version 1.7.7 (not yet released)
  ================================
- * Allow mode flag (`extra_mode_flag` Dataset kwarg) to be passed to nc_open() to support 
- additional dispatch layers available via the NetCDF Expansion Pack (NEP) (issue #1490).
+ * Allow mode flag (`extra_mode_flag` Dataset kwarg) to be passed to nc_open() to support
+   additional dispatch layers available via the NetCDF Expansion Pack (NEP) (issue #1490).
+ * Fix file names with non-ASCII characters on Windows (with netcdf-c >= 4.9).
+   Files were written under a garbled name, or not found, because the name was
+   passed to netcdf-c in UTF-8 instead of the ANSI code page (issues #941, #1482).
+   Names that the code page does not contain now raise UnicodeEncodeError. Files
+   that earlier versions wrote under a garbled name are no longer found under the
+   intended name. Rename them, or read them with encoding='utf-8'.
+ * Fix strided slices with negative or out of range bounds (e.g. v[-4::2])
+   when nc_get_vars is not used. They raised an error or selected the wrong elements.
+
+ version 1.7.6 (tag v1.7.6rel)
+ =============================
  * Add get_plugin_path and set_plugin_path to configure compression plugin
    directories with netCDF-C 4.9.3 or later (issue #1392).
  * Mask unwritten values in signed 16-, 32- and 64-bit integer variables
@@ -23,6 +34,13 @@
    quantizing. Applying masks and scaling could silently change the data.
  * Fix IndexError when writing with a negative step on one axis and an
    integer index on another (e.g. v[1, ::-1] = data) (issue #1533).
+ * Fix heap buffer overflow when reading compound variables or attributes whose
+   numpy dtype does not have the same size and offsets as the type in the netcdf-c
+   library (e.g. HDF5 files with fixed-length string members). Such types are
+   now treated as unsupported (variables are skipped with a warning, reading
+   attributes raises KeyError). Also raise ValueError when creating a variable
+   with a CompoundType from another Dataset whose size does not match, and convert
+   packed structured arrays to the aligned layout when writing compound attributes.
  * Don't mask the default fill value (-127 or 255) when reading byte variables that
    have no _FillValue attribute. This was broken in version 1.5.3 (issue #1545).
    To store masked data in a byte variable, set fill_value when creating the variable.
@@ -33,6 +51,9 @@
  * Convert between time steps (e.g. hours and days) in MFTime. Files with
    different time steps, or a units argument with a different time step than
    the files, gave wrong times because only the reference date was adjusted.
+ * Fix writing to an open-ended slice with a negative start or a stride along an
+   unlimited dimension. v[-1:] = [x] wrote nothing without an error, v[-2:] = [x, y]
+   and v[::2] = data raised an error.
 
  version 1.7.5.1.post1 (tag v1.7.5.1.post1rel)
  =============================================

@@ -1973,6 +1973,13 @@ be raised in the next release."""
     else:
         if value_arr.dtype.kind == 'V': # compound attribute.
             xtype = _find_cmptype(grp,value_arr.dtype)
+            # _find_cmptype ignores offsets, but the C library expects the
+            # aligned layout used to define the type (see CompoundType.__init__).
+            dt = value_arr.dtype
+            dt_aligned = numpy.dtype({'names':dt.names,
+                'formats':[dt.fields[n][0] for n in dt.names]}, align=True)
+            if dt != dt_aligned:
+                value_arr = value_arr.astype(dt_aligned)
         elif value_arr.dtype.str[1:] not in _supportedtypes:
             raise TypeError, 'illegal data type for attribute %r, must be one of %s, got %s' % (attname, _supportedtypes, value_arr.dtype.str[1:])
         elif xtype == -99: # if xtype is not passed in as kwarg.
@@ -2381,7 +2388,7 @@ references to the parent Dataset or Group.
 **`_ncstring_attrs__`**: If `True`, all text attributes will be written as variable-length
 strings.
     """
-    cdef object __weakref__, _inmemory
+    cdef object __weakref__, _inmemory, _encoding
     cdef public int _grpid
     cdef public int _isopen
     cdef Py_buffer _buffer
@@ -2478,7 +2485,8 @@ strings.
         The Dataset can also be re-opened using this memory buffer.
 
         **`encoding`**: encoding used to encode filename string into bytes.
-        Default is None (`sys.getdefaultfileencoding()` is used).
+        Default is None (`sys.getfilesystemencoding()` is used, except for file names
+        on Windows, which netcdf-c >= 4.9 expects in the ANSI code page `mbcs`).
 
         **`parallel`**: open for parallel access using MPI (requires mpi4py and
         parallel-enabled netcdf-c and hdf5 libraries).  Default is `False`. If
@@ -2518,9 +2526,16 @@ strings.
             raise ValueError('diskless mode requires netcdf lib >= 4.2.1, you have %s' % __netcdf4libversion__)
         # convert filename into string (from os.path object for example),
         # encode into bytes.
+        filename_str = _tostr(filename)
         if encoding is None:
             encoding = sys.getfilesystemencoding()
-        bytestr = _strencode(_tostr(filename), encoding=encoding)
+            if (sys.platform == 'win32' and _nclibversion >= Version("4.9.0")
+                    and memory is None and '://' not in filename_str):
+                # netcdf-c reads file names in the ANSI code page on Windows, but
+                # sys.getfilesystemencoding() is 'utf-8' there since python 3.6.
+                encoding = 'mbcs'
+        self._encoding = encoding
+        bytestr = _strencode(filename_str, encoding=encoding)
         path = bytestr
 
         if memory is not None and mode not in ('r', 'w'):
@@ -2636,7 +2651,7 @@ strings.
                 with nogil:
                     ierr = nc_open(path, cmode, &grpid)
 
-        _ensure_nc_success(ierr, err_cls=OSError, filename=path)
+        _ensure_nc_success(ierr, err_cls=OSError, filename=filename_str)
 
         # data model and file format attributes
         self.data_model = _get_format(grpid)
@@ -2702,9 +2717,9 @@ strings.
         """**`filepath(self,encoding=None)`**
 
         Get the file system path (or the opendap URL) which was used to
-        open/create the Dataset. Requires netcdf >= 4.1.2.  The path
-        is decoded into a string using `sys.getfilesystemencoding()` by default, this can be
-        changed using the `encoding` kwarg.
+        open/create the Dataset. Requires netcdf >= 4.1.2.  By default, the path
+        is decoded into a string using the encoding with which the Dataset was
+        opened, this can be changed using the `encoding` kwarg.
         """
         if not __has_nc_inq_path__:
             raise NetCDF4MissingFeatureException("filepath method", "4.1.2")
@@ -2713,7 +2728,10 @@ strings.
         cdef size_t pathlen
         cdef char *c_path
         if encoding is None:
-            encoding = sys.getfilesystemencoding()
+            if self.parent is not None:
+                # a Group is in the same file as its parent.
+                return self.parent.filepath()
+            encoding = self._encoding or sys.getfilesystemencoding()
 
         with nogil:
             ierr = nc_inq_path(self._grpid, &pathlen, NULL)
@@ -4207,7 +4225,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
         cdef char *varname
         cdef nc_type xtype
         cdef int *dimids = NULL
-        cdef size_t sizep, nelemsp
+        cdef size_t sizep, nelemsp, type_size
         cdef size_t *chunksizesp
         cdef float preemptionp
         cdef int nc_complex_typeid, complex_base_type_id, complex_dim_id
@@ -4333,8 +4351,15 @@ behavior is similar to Fortran or Matlab, but different than numpy.
             xtype = datatype._nc_type
             # make sure this a valid user defined datatype defined in this Group
             with nogil:
-                ierr = nc_inq_type(self._grpid, xtype, namstring, NULL)
+                ierr = nc_inq_type(self._grpid, xtype, namstring, &type_size)
             _ensure_nc_success(ierr, extra_msg=error_info)
+            # type ids are only unique within a file, so a CompoundType from
+            # another Dataset may refer to a type with a different size here.
+            if self._iscompound and datatype.dtype.itemsize != type_size:
+                raise ValueError(
+                    f"size of CompoundType '{datatype.name}' does not match the "
+                    f"type defined in this Dataset {error_info}"
+                )
             # dtype variable attribute is a numpy datatype object.
             self.dtype = datatype.dtype
         elif datatype.str[1:] in _supportedtypes:
@@ -4556,7 +4581,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                         _ensure_nc_success(ierr, extra_msg=error_info)
                 elif fill_value == 'default':
                     if self._isprimitive:
-                        fillval = numpy.array(default_fillvals[self.dtype.str[1:]])
+                        fillval = numpy.array(default_fillvals[self.dtype.str[1:]], self.dtype)
                         _set_att(self._grp, self._varid, '_FillValue',\
                                  fillval, xtype=xtype)
                     else:
@@ -6573,7 +6598,7 @@ cdef _read_compound(group, nc_type xtype, endian=None):
     # called by _get_vars, _get_types and _get_att.
     # Calls itself recursively for nested compound types.
     cdef int ierr, nf, numdims, ndim, classp, _grpid
-    cdef size_t nfields, offset
+    cdef size_t nfields, offset, size
     cdef nc_type field_typeid
     cdef int *dim_sizes
     cdef char field_namstring[NC_MAX_NAME+1]
@@ -6581,7 +6606,7 @@ cdef _read_compound(group, nc_type xtype, endian=None):
     # get name and number of fields.
     _grpid = group._grpid
     with nogil:
-        ierr = nc_inq_compound(_grpid, xtype, cmp_namstring, NULL, &nfields)
+        ierr = nc_inq_compound(_grpid, xtype, cmp_namstring, &size, &nfields)
     _ensure_nc_success(ierr)
     name = cmp_namstring.decode('utf-8')
     # loop over fields.
@@ -6643,7 +6668,16 @@ cdef _read_compound(group, nc_type xtype, endian=None):
     offsets.sort()
     # create a dict that can be converted into a numpy dtype.
     dtype_dict = {'names':names,'formats':formats,'offsets':offsets}
-    return CompoundType(group, dtype_dict, name, typeid=xtype)
+    cmptype = CompoundType(group, dtype_dict, name, typeid=xtype)
+    # CompoundType recomputes the offsets and itemsize, and the resulting dtype
+    # is used to allocate the buffers that the C library reads data into. Make
+    # sure it has the same memory layout that the library uses, otherwise
+    # the library can write past the end of those buffers. This happens for
+    # fixed-length string fields, which the library reports as a single NC_CHAR.
+    dt = cmptype.dtype
+    if dt.itemsize != size or [dt.fields[n][1] for n in dt.names] != offsets:
+        raise KeyError('compound type with an unsupported memory layout')
+    return cmptype
 
 # VLEN datatype support.
 
@@ -7453,22 +7487,6 @@ class _Variable:
             step = stride[0]
             stop = sta + count[0] * step
 
-            # Build a list representing the concatenated list of all records in
-            # the MFVariable variable set. The list is composed of 2-elem lists
-            # each holding:
-            #  the record index inside the variables, from 0 to n
-            #  the index of the Variable instance to which each record belongs
-            idx = []    # list of record indices
-            vid = []    # list of Variable indices
-            for n in range(nv):
-                k = self._recLen[n]     # number of records in this variable
-                idx.extend(range(k))
-                vid.extend([n] * k)
-
-            # Merge the two lists to get a list of 2-elem lists.
-            # Slice this list along the first dimension.
-            lst = list(zip(idx, vid)).__getitem__(slice(sta, stop, step))
-
             # Rebuild the slicing expression for dimensions 1 and ssq.
             newSlice = [slice(None, None, None)]
             for n in range(1, len(start)):   # skip dimension 0
@@ -7479,12 +7497,14 @@ class _Variable:
             # in a list of arrays.
             lstArr = []
             ismasked = False
+            # Track the next selected record in global coordinates. A stride
+            # can cross a file boundary or skip entire files.
+            first = sta
+            offset = 0
             for n in range(nv):
-                # Get the list of indices for variable 'n'.
-                idx = [i for i,numv in lst if numv == n]
-                if idx:
-                    # Rebuild slicing expression for dimension 0.
-                    newSlice[0] = slice(idx[0], idx[-1] + 1, step)
+                end = offset + self._recLen[n]
+                if first < end:
+                    newSlice[0] = slice(first - offset, min(stop, end) - offset, step)
                     # Extract records from the var, and append them to a list
                     # of arrays.
                     dat = Variable.__getitem__(self._recVar[n],tuple(newSlice))
@@ -7492,6 +7512,10 @@ class _Variable:
                         ismasked=True
                         fill_value = dat.fill_value
                     lstArr.append(dat)
+                    first += ((end - first + step - 1) // step) * step
+                    if first >= stop:
+                        break
+                offset = end
             if ismasked:
                 lstArr = ma.concatenate(lstArr)
             else:
@@ -7621,7 +7645,11 @@ days since 2000-01-01
         if all(scale == 1 for scale in scales):
             # same time step in all files, only the reference dates differ
             self.__scale = None
-            self.__delta = numpy.empty(len(self), time.dtype)
+            # Integer timestamps can have fractional offsets between epochs.
+            dtype = time.dtype
+            if numpy.issubdtype(dtype, numpy.integer) and any(d != int(d) for d in deltas):
+                dtype = numpy.float64
+            self.__delta = numpy.empty(len(self), dtype)
         else:
             self.__scale = numpy.repeat(scales, self._recLen)
             self.__delta = numpy.empty(len(self), numpy.float64)

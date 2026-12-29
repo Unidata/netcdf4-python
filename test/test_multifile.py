@@ -1,4 +1,4 @@
-from netCDF4 import Dataset, MFDataset, MFTime
+from netCDF4 import Dataset, MFDataset, MFTime, date2index
 import numpy as np
 from numpy.random import seed, randint
 from numpy.testing import assert_array_equal, assert_equal
@@ -50,6 +50,9 @@ class VariablesTestCase(unittest.TestCase):
         f.set_always_mask(False)
         assert f.history == 'created today'
         assert_array_equal(np.arange(0,nx),f.variables['x'][:])
+        # Keep the global stride across file boundaries, including files
+        # with no selected records.
+        assert_array_equal(f.variables['x'][8:94:17], np.arange(8,94,17))
         varin = f.variables['data']
         datin = varin[:]
         assert isinstance(data, np.ma.masked_array)
@@ -188,6 +191,19 @@ class MixedTimeUnitsTestCase(unittest.TestCase):
             assert_equal(T[4], 32)
             T = MFTime(ds.variables['time'], units='hours since 2000-01-01')
             assert_array_equal(T[:], [0, 24, 48, 744, 768, 792])
+            assert_equal(date2index(datetime.datetime(2000, 2, 2), T), 4)
+
+        # Both files count whole days, but the second starts at noon.
+        with Dataset(self.files[1], 'a') as f:
+            time = f.variables['time']
+            time.units = 'days since 2000-02-01 12:00:00'
+            time[:] = [0, 1, 2]
+        with MFDataset(self.files) as ds:
+            T = MFTime(ds.variables['time'])
+            assert_array_equal(T[:], [0, 1, 2, 31.5, 32.5, 33.5])
+            assert_equal(T[3], 31.5)
+            T = MFTime(ds.variables['time'], units='days since 2000-02-01 12:00:00')
+            assert_array_equal(T[:], [-31.5, -30.5, -29.5, 0, 1, 2])
 
 
 if __name__ == '__main__':
