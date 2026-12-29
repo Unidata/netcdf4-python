@@ -64,6 +64,41 @@ jobs:
         fi
         pytest -s -rxs -v test
 
+  run-nep:
+    # test udf_slot with the NetCDF Expansion Pack (NEP) format readers. The
+    # conda-forge package is only built for linux, and has no GRIB2 reader.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash -l {0}
+
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: true
+
+    - name: Setup Micromamba
+      uses: mamba-org/setup-micromamba@v3
+      with:
+        environment-name: TEST
+        init-shell: bash
+        create-args: >-
+          python=3.14 numpy cython pip setuptools pytest hdf5 libnetcdf nep
+          cftime zlib certifi typing-extensions
+          --channel conda-forge
+
+    - name: Install netcdf4-python
+      run: |
+        export PATH="${CONDA_PREFIX}/bin:$PATH" # so setup.py finds nc-config
+        python -m pip install -v -e . --no-deps --no-build-isolation --force-reinstall
+
+    - name: Tests
+      run: |
+        export NCRCENV_RC="${CONDA_PREFIX}/share/.ncrc" # registers the NEP readers
+        # fail if the readers aren't found, instead of skipping the test
+        python -c "import sys; sys.path.insert(0, 'test'); import test_udf_slot; assert test_udf_slot.has_nep_mmcif"
+        pytest -s -rxs -v test/test_udf_slot.py test/test_nep_grib2.py
+
   run-mpi:
     runs-on: ${{ matrix.os }}
     env:

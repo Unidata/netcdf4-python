@@ -15,7 +15,7 @@ from . import (
     NEP_UDF_GEOTIFF_STANDARD,
     NEP_UDF_GRIB2,
     NEP_UDF_MMCIF,
-    NEP_UDF_NEXTCDF4,
+    NEP_UDF_NXCDF,
     NEP_UDF_PDB,
     NEP_UDF_PDS4,
     NetCDF4MissingFeatureException,

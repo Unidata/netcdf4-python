@@ -20,16 +20,20 @@ REFERENCE = {
 }
 
 def _has_nep_grib2():
+    # only False if netcdf-c says that nothing is registered for the slot, so
+    # that the test fails (instead of being skipped) for any other error.
     try:
-        netCDF4.Dataset(FILE_NAME).close()
-        return True
-    except OSError:
-        return False
+        netCDF4.Dataset(FILE_NAME, udf_slot=netCDF4.NEP_UDF_GRIB2).close()
+    except netCDF4.NetCDF4MissingFeatureException:
+        return False # netcdf-c < 4.10.0
+    except OSError as e:
+        return e.errno != -128 # NC_ENOTBUILT
+    return True
 
 has_nep_grib2 = _has_nep_grib2()
 
 
-@unittest.skipUnless(has_nep_grib2, "NEP GRIB2 reader not available")
+@unittest.skipUnless(has_nep_grib2, "NEP GRIB2 reader not registered")
 class NEPGrib2TestCase(unittest.TestCase):
 
     def check(self, ds):
@@ -54,7 +58,7 @@ class NEPGrib2TestCase(unittest.TestCase):
         with netCDF4.Dataset(FILE_NAME) as ds:
             self.check(ds)
         # selecting the GRIB2 reader explicitly gives the same result
-        with netCDF4.Dataset(FILE_NAME, extra_mode_flag=netCDF4.NEP_UDF_GRIB2) as ds:
+        with netCDF4.Dataset(FILE_NAME, udf_slot=netCDF4.NEP_UDF_GRIB2) as ds:
             self.check(ds)
 
 

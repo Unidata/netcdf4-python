@@ -1293,6 +1293,7 @@ from .utils import (_StartCountStride, _quantize, _find_dim, _walk_grps,
                     _out_array_shape, _sortbylist, _tostr, _safecast, _is_int)
 import sys
 import functools
+import operator
 from typing import Union
 
 __version__ = "1.7.6"
@@ -1681,22 +1682,40 @@ if _nclibversion >= Version("4.6.2"):
 else:  # prior to 4.6.2 this flag doesn't work, so make the same as NC_DISKLESS
     NC_PERSIST = NC_DISKLESS
 
-# mode flags for the user-defined formats (UDFs) provided by the
-# NetCDF Expansion Pack (NEP), names match those in nep.h.
-# Used with the extra_mode_flag Dataset kwarg (requires netcdf-c >= 4.10.0).
-NEP_UDF_GEOTIFF_BIGTIFF = 0x0040     # NC_UDF0
-NEP_UDF_GEOTIFF_STANDARD = 0x0080    # NC_UDF1
-NEP_UDF_GRIB2 = 0x10000              # NC_UDF2
-NEP_UDF_FITS = 0x80000               # NC_UDF3
-NEP_UDF_CDF = 0x100000               # NC_UDF4
-NEP_UDF_PDS4 = 0x200000              # NC_UDF5
-NEP_UDF_DICOM = 0x400000             # NC_UDF6
-NEP_UDF_PDB = 0x800000               # NC_UDF7
-NEP_UDF_MMCIF = 0x1000000            # NC_UDF8
-NEP_UDF_NEXTCDF4 = 0x2000000         # NC_UDF9
-_nep_udf_flags = (NEP_UDF_GEOTIFF_BIGTIFF, NEP_UDF_GEOTIFF_STANDARD,
-                  NEP_UDF_GRIB2, NEP_UDF_FITS, NEP_UDF_CDF, NEP_UDF_PDS4,
-                  NEP_UDF_DICOM, NEP_UDF_PDB, NEP_UDF_MMCIF, NEP_UDF_NEXTCDF4)
+# slot numbers of the user-defined formats (UDFs) provided by the NetCDF
+# Expansion Pack (NEP), names match those in nep.h.
+# Used with the udf_slot Dataset kwarg (requires netcdf-c >= 4.10.0).
+NEP_UDF_GEOTIFF_BIGTIFF = 0
+NEP_UDF_GEOTIFF_STANDARD = 1
+NEP_UDF_GRIB2 = 2
+NEP_UDF_FITS = 3
+NEP_UDF_CDF = 4
+NEP_UDF_PDS4 = 5
+NEP_UDF_DICOM = 6
+NEP_UDF_PDB = 7
+NEP_UDF_MMCIF = 8
+NEP_UDF_NXCDF = 9
+
+def _udf_mode_flag(slot):
+    """return the nc_open mode flag that selects user-defined format `slot`"""
+    if not HAS_UDF or _nclibversion < Version("4.10.0"):
+        raise NetCDF4MissingFeatureException("udf_slot", "4.10.0")
+    # netcdf-c 4.10.0 and 4.10.1 use one mode bit per slot (10 slots). Later
+    # versions use a flag (bit 6) plus a 6-bit slot number starting at bit 19
+    # (64 slots). Ask the library in use which flags it accepts, since it may
+    # not be the one we were compiled with: each value here is slot 1 in one
+    # encoding and invalid in the other.
+    one_bit_per_slot = nc_inq_user_format(0x0080, NULL, NULL) == NC_NOERR
+    slot_number_field = nc_inq_user_format(0x0040 | (1 << 19), NULL, NULL) == NC_NOERR
+    if one_bit_per_slot == slot_number_field:
+        raise RuntimeError("user-defined formats are not enabled in netCDF lib "
+                           f"{__netcdf4libversion__}, or use an unknown mode flag encoding")
+    bits = (6, 7, 16, 19, 20, 21, 22, 23, 24, 25)
+    nslots = len(bits) if one_bit_per_slot else 64
+    slot = operator.index(slot)
+    if not 0 <= slot < nslots:
+        raise ValueError(f"udf_slot must be between 0 and {nslots - 1}, got {slot}")
+    return 1 << bits[slot] if one_bit_per_slot else 0x0040 | (slot << 19)
 
 # next two lines do nothing, preserved for backwards compatibility.
 default_encoding = 'utf-8'
@@ -2400,12 +2419,12 @@ strings.
                      diskless=False, persist=False, keepweakref=False,
                      memory=None, encoding=None, parallel=False,
                      comm=None, info=None, auto_complex=False,
-                     extra_mode_flag=None, **kwargs):
+                     udf_slot=None, **kwargs):
         """
         **`__init__(self, filename, mode="r", clobber=True, diskless=False,
         persist=False, keepweakref=False, memory=None, encoding=None,
         parallel=False, comm=None, info=None, format='NETCDF4',
-        auto_complex=False, extra_mode_flag=None)`**
+        auto_complex=False, udf_slot=None)`**
 
         `Dataset` constructor.
 
@@ -2500,14 +2519,14 @@ strings.
 
         **`auto_complex`**: if `True`, then automatically convert complex number types
 
-        **`extra_mode_flag`**: integer mode flag selecting a user-defined format
-        (UDF) dispatch layer, such as those provided by the NetCDF Expansion Pack
-        (NEP). Only needed for files that cannot be identified by their magic
-        number. Must be one of the `NEP_UDF_*` module constants (for example
-        `NEP_UDF_MMCIF`), and the UDF must be registered with netcdf-c (for NEP,
-        via the .ncrc file). Only allowed with `mode='r'`, and not with
-        `diskless`, `memory` or `parallel`. Requires netcdf-c >= 4.10.0.
-        Default `None`.
+        **`udf_slot`**: slot number of the netcdf-c user-defined format (UDF) to open
+        the file with, such as the formats provided by the NetCDF Expansion Pack (NEP).
+        Only needed for files that netcdf-c can't identify by their magic number. Use
+        one of the `NEP_UDF_*` module constants for the NEP formats (for example
+        `NEP_UDF_MMCIF`). The UDF must be registered with netcdf-c (for NEP, via the
+        .ncrc file). Valid slots are 0-9 in netcdf-c 4.10.0 and 4.10.1, and 0-63 in
+        later versions. Only allowed with `mode='r'`, and not with `diskless`,
+        `memory` or `parallel`. Requires netcdf-c >= 4.10.0. Default `None`.
         """
         cdef int grpid, ierr, numgrps, numdims, numvars,
         cdef size_t initialsize
@@ -2590,18 +2609,14 @@ strings.
             if write_mode and persist:
                 cmode |= NC_WRITE | NC_PERSIST
 
-        # extra mode flag for user-defined formats, only used for plain
+        # user-defined formats are only supported for plain
         # read-only nc_open (cmode == NC_NOWRITE). Need to check read_mode
         # too, since NC_CLOBBER (mode='w') is also zero.
-        if extra_mode_flag is not None:
-            if _nclibversion < Version("4.10.0"):
-                raise NetCDF4MissingFeatureException("extra_mode_flag", "4.10.0")
+        if udf_slot is not None:
             if not read_mode or cmode != NC_NOWRITE or memory is not None or parallel:
-                raise ValueError("extra_mode_flag only allowed with mode='r', "
+                raise ValueError("udf_slot only allowed with mode='r', "
                                  "and not with diskless, memory or parallel")
-            if extra_mode_flag not in _nep_udf_flags:
-                raise ValueError(f"extra_mode_flag must be one of the NEP_UDF_* "
-                                 f"constants, got {extra_mode_flag!r}")
+            cmode |= _udf_mode_flag(udf_slot)
 
         if write_mode:
             _set_default_format(format=format)
@@ -2646,8 +2661,6 @@ strings.
                 with nogil:
                     ierr = nc_open_par(path, cmode | NC_MPIIO, mpicomm, mpiinfo, &grpid)
             else:
-                if extra_mode_flag is not None:
-                    cmode |= extra_mode_flag
                 with nogil:
                     ierr = nc_open(path, cmode, &grpid)
 
