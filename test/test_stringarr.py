@@ -1,5 +1,6 @@
 from netCDF4 import Dataset, stringtochar, chartostring
 import random, numpy, string
+from typing import Any
 import unittest
 import os
 from numpy.testing import assert_array_equal, assert_array_almost_equal
@@ -102,6 +103,67 @@ class StringArrayTestCase(unittest.TestCase):
         assert data7.dtype.itemsize == 1
         assert_array_equal(data7, datac)
         nc.close()
+
+class EncodedCharTestCase(unittest.TestCase):
+    def setUp(self):
+        self.nc = Dataset('encoded_chars.nc', 'w', diskless=True)
+        for name, size in [('x', 3), ('y', 2), ('nchar', 6)]:
+            self.nc.createDimension(name, size)
+
+    def tearDown(self):
+        self.nc.close()
+
+    def createVariable(self, name, dims, encoding):
+        v = self.nc.createVariable(name, 'S1', dims + ('nchar',))
+        v._Encoding = encoding
+        return v
+
+    def test_shapes_and_types(self):
+        """write strings of any length, in arrays of any shape or in lists"""
+        strings = [['a', 'bcd'], ['', 'abcdef'], ['ab', 'c']]
+        for encoding in ['ascii', 'utf-8', 'latin-1', 'utf-16-le']:
+            v = self.createVariable(encoding, ('x', 'y'), encoding)
+            if encoding == 'utf-16-le': # 2 bytes for each character
+                strings = [['a', 'bcd'], ['', 'abc'], ['ab', 'c']]
+            inputs: dict[str, Any] = {'U': np.array(strings), 'list': strings}
+            if encoding != 'utf-16-le':
+                inputs['S'] = np.array(strings, 'S')
+            for name, values in inputs.items():
+                with self.subTest(encoding=encoding, input=name):
+                    v[:] = values
+                    assert_array_equal(v[:], strings)
+                    v[1] = values[0]
+                    assert_array_equal(v[1], strings[0])
+
+    def test_ascii_itemsize_matches(self):
+        """2 characters of 4 bytes are not 8 characters"""
+        self.nc.createDimension('n8', 8)
+        v = self.nc.createVariable('n8', 'S1', ('y', 'n8'))
+        v._Encoding = 'ascii'
+        v[:] = np.array(['ab', 'c'])
+        assert_array_equal(v[:], ['ab', 'c'])
+
+    def test_non_ascii(self):
+        v = self.createVariable('utf8', ('x', 'y'), 'utf-8')
+        strings = np.array([['\xe9', 'cd'], ['a\xe9', '\u20ac'], ['', 'x']])
+        v[:] = strings
+        assert_array_equal(v[:], strings)
+        v = self.createVariable('utf8_bytes', ('x', 'y'), 'utf-8')
+        v[:] = np.char.encode(strings, 'utf-8')
+        assert_array_equal(v[:], strings)
+
+    def test_too_long(self):
+        """a multi-byte character that does not fit is dropped as a whole"""
+        v = self.createVariable('cut', ('x',), 'utf-8')
+        v[:] = np.array(['a\xe9\xe9\xe9', '\u20ac\u20ac\u20ac', 'abcdefgh'])
+        assert_array_equal(v[:], ['a\xe9\xe9', '\u20ac\u20ac', 'abcdef'])
+
+    def test_not_encodable(self):
+        v = self.createVariable('ascii', ('x',), 'ascii')
+        with self.assertRaises(UnicodeError):
+            v[:] = np.array(['\xe9', 'b', 'c'])
+        with self.assertRaises(UnicodeError):
+            v[:] = np.array([b'\xe9', b'bb', b'c'])
 
 if __name__ == '__main__':
     unittest.main()

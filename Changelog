@@ -1,5 +1,11 @@
  version 1.7.7 (not yet released)
  ================================
+ * Fix writing strings to character variables with the _Encoding attribute. Arrays of
+   strings shorter than the character dimension (with _Encoding='ascii'), arrays with
+   more than one dimension and bytes arrays (with other encodings), and lists of
+   strings raised an error or were stored with extra null characters. Strings that
+   are too long are no longer cut in the middle of a multi-byte character, which
+   made the variable unreadable.
  * Fix file names with non-ASCII characters on Windows (with netcdf-c >= 4.9).
    Files were written under a garbled name, or not found, because the name was
    passed to netcdf-c in UTF-8 instead of the ANSI code page (issues #941, #1482).
