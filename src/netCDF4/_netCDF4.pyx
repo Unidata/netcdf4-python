@@ -1054,9 +1054,11 @@ are collective.  There are a couple of important limitations of parallel IO:
    to write to it.
  - You cannot use variable-length (VLEN) data types.
 
-***Important warning regarding threads:***  The underlying netcdf-c library is not thread-safe, so netcdf4-python cannot perform parallel
-IO in a multi-threaded environment.  Users should expect segfaults if a netcdf file is opened on multiple threads - care should
-be taken to restrict netcdf4-python usage to a single thread, even when using free-threaded python.
+***Using threads:***  The underlying netcdf-c and HDF5 libraries are not thread-safe, so netcdf4-python only
+lets one thread at a time call them. Other threads wait, also if they use a different file. Python code and the masking,
+scaling and other processing of the data can still run in parallel. The lock does not protect a sequence of operations,
+so writing to a `Dataset` that is also used by other threads needs a lock in the application. Other packages that
+use the same copy of the netcdf-c or HDF5 library in the same process are not covered by the lock either.
 
 ## Dealing with strings
 
@@ -1284,6 +1286,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 """
 
 # Make changes to this file, not the c-wrappers that Cython generates.
+# Calls to the netCDF and HDF5 libraries must hold _nclock (defined below), as in
+#     with _nclock, nogil:
+#         ierr = nc_...
 from cpython.mem cimport PyMem_Malloc, PyMem_Free
 from cpython.buffer cimport PyObject_GetBuffer, PyBuffer_Release, PyBUF_SIMPLE, PyBUF_ANY_CONTIGUOUS
 from cpython.bytes cimport PyBytes_FromStringAndSize
@@ -1312,9 +1317,21 @@ from glob import glob
 from numpy import ma
 from libc.string cimport memcpy, memset
 from libc.stdlib cimport malloc, free
+import threading
 numpy.import_array()
 include "membuf.pyx"
 include "netCDF4.pxi"
+
+# netcdf-c and HDF5 are not thread-safe, even for different files, so only one
+# thread at a time may call them. The lock is reentrant because garbage collection
+# can close a Dataset while the same thread already holds it.
+cdef object _nclock = threading.RLock()
+cdef object _is_finalizing = sys.is_finalizing
+if hasattr(os, "register_at_fork"):
+    # don't fork while another thread is inside the libraries, the child process would
+    # inherit a lock that is never released.
+    os.register_at_fork(before=_nclock.acquire, after_in_parent=_nclock.release,
+                        after_in_child=_nclock.release)
 
 __has_rename_grp__ = HAS_RENAME_GRP
 __has_nc_inq_path__ = HAS_NC_INQ_PATH
@@ -1357,7 +1374,8 @@ for more information on rc files and values.
     if __has_nc_rc_set__:
         bytestr = _strencode(_tostr(key))
         keyc = bytestr
-        valc = <char *>nc_rc_get(keyc)
+        with _nclock:
+            valc = <char *>nc_rc_get(keyc)
         if valc is NULL:
             return None
         else:
@@ -1383,7 +1401,7 @@ for more information on rc files and values.
         keyc = key_bytestr
         val_bytestr = _strencode(_tostr(value))
         valuec = val_bytestr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_rc_set(keyc,valuec)
         _ensure_nc_success(ierr)
     else:
@@ -1397,7 +1415,7 @@ for more information on rc files and values.
 def _gethdf5libversion():
     cdef unsigned int majorvers, minorvers, releasevers
     cdef herr_t ierr
-    with nogil:
+    with _nclock, nogil:
         ierr = H5get_libversion( &majorvers, &minorvers, &releasevers)
     if ierr != 0:
         raise RuntimeError('error getting HDF5 library version info')
@@ -1422,7 +1440,7 @@ details. Values can be reset with `set_chunk_cache`."""
     cdef int ierr
     cdef size_t sizep, nelemsp
     cdef float preemptionp
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_get_chunk_cache(&sizep, &nelemsp, &preemptionp)
     _ensure_nc_success(ierr)
     size = sizep; nelems = nelemsp; preemption = preemptionp
@@ -1452,7 +1470,7 @@ details."""
         preemptionp = preemption
     else:
         preemptionp = preemption_orig
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_set_chunk_cache(sizep,nelemsp, preemptionp)
     _ensure_nc_success(ierr)
 
@@ -1470,7 +1488,8 @@ def get_plugin_path():
     paths.ndirs = 0
     paths.dirs = NULL
     try:
-        _ensure_nc_success(nc_plugin_path_get(&paths))
+        with _nclock:
+            _ensure_nc_success(nc_plugin_path_get(&paths))
         return [os.fsdecode(paths.dirs[i]) for i in range(paths.ndirs)]
     finally:
         ncaux_plugin_path_clear(&paths)
@@ -1508,7 +1527,8 @@ def set_plugin_path(directories):
     try:
         for i in range(paths.ndirs):
             paths.dirs[i] = encoded[i]
-        _ensure_nc_success(nc_plugin_path_set(&paths))
+        with _nclock:
+            _ensure_nc_success(nc_plugin_path_set(&paths))
     finally:
         PyMem_Free(paths.dirs)
 
@@ -1530,7 +1550,8 @@ def get_alignment():
 
     cdef int ierr
     cdef int thresholdp, alignmentp
-    ierr = nc_get_alignment(&thresholdp, &alignmentp)
+    with _nclock:
+        ierr = nc_get_alignment(&thresholdp, &alignmentp)
     _ensure_nc_success(ierr)
     threshold = thresholdp
     alignment = alignmentp
@@ -1556,7 +1577,8 @@ def set_alignment(threshold, alignment):
     thresholdp = threshold
     alignmentp = alignment
 
-    ierr = nc_set_alignment(thresholdp, alignmentp)
+    with _nclock:
+        ierr = nc_set_alignment(thresholdp, alignmentp)
     _ensure_nc_success(ierr)
 
 
@@ -1708,15 +1730,15 @@ cdef _get_att_names(int grpid, int varid):
     cdef int ierr, numatts, n
     cdef char namstring[NC_MAX_NAME+1]
     if varid == NC_GLOBAL:
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_natts(grpid, &numatts)
     else:
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_varnatts(grpid, varid, &numatts)
     _ensure_nc_success(ierr, err_cls=AttributeError)
     attslist = []
     for n in range(numatts):
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_attname(grpid, varid, n, namstring)
         _ensure_nc_success(ierr, err_cls=AttributeError)
         # attribute names are assumed to be utf-8
@@ -1734,13 +1756,13 @@ cdef _get_att(grp, int varid, name, encoding='utf-8'):
     bytestr = _strencode(name,encoding='utf-8')
     attname = bytestr
     _grpid = grp._grpid
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_att(_grpid, varid, attname, &att_type, &att_len)
     _ensure_nc_success(ierr, err_cls=AttributeError)
     # attribute is a character or string ...
     if att_type == NC_CHAR:
         value_arr = numpy.empty(att_len,'S1')
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_get_att_text(_grpid, varid, attname,
                     PyArray_BYTES(value_arr))
         _ensure_nc_success(ierr, err_cls=AttributeError)
@@ -1757,14 +1779,14 @@ cdef _get_att(grp, int varid, name, encoding='utf-8'):
         if not values:
             raise MemoryError()
         try:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_get_att_string(_grpid, varid, attname, values)
             _ensure_nc_success(ierr, err_cls=AttributeError)
             try:
                 result = [values[j].decode(encoding,errors='replace').replace('\x00','')
                           if values[j] else "" for j in range(att_len)]
             finally:
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_free_string(att_len, values) # free memory in netcdf C lib
         finally:
             PyMem_Free(values)
@@ -1792,7 +1814,7 @@ cdef _get_att(grp, int varid, name, encoding='utf-8'):
                     value_arr = numpy.empty(att_len,type_att.dtype)
                 except:
                     raise KeyError('attribute %s has unsupported datatype' % attname)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_get_att(_grpid, varid, attname, PyArray_BYTES(value_arr))
         _ensure_nc_success(ierr, err_cls=AttributeError)
         if value_arr.shape == ():
@@ -1810,14 +1832,14 @@ def _set_default_format(object format='NETCDF4'):
     if format not in _format_dict:
         raise ValueError("unrecognized format requested")
     formatid = _format_dict[format]
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_set_default_format(formatid, NULL)
     _ensure_nc_success(ierr)
 
 cdef _get_format(int grpid):
     # Private function to get the netCDF file format
     cdef int ierr, formatp
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_format(grpid, &formatp)
     _ensure_nc_success(ierr)
     if formatp not in _reverse_format_dict:
@@ -1832,7 +1854,7 @@ cdef _get_full_format(int grpid):
         return "UNDEFINED"
 
     cdef int ierr, formatp, modep
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_format_extended(grpid, &formatp, &modep)
     _ensure_nc_success(ierr)
     if formatp == NC_FORMAT_NC3:
@@ -1862,10 +1884,10 @@ cdef issue485_workaround(int grpid, int varid, char* attname):
 
     if not _needsworkaround_issue485:
         return
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_att(grpid, varid, attname, &att_type, &att_len)
     if ierr == NC_NOERR and att_type == NC_CHAR:
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_del_att(grpid, varid, attname)
         _ensure_nc_success(ierr)
 
@@ -1917,7 +1939,7 @@ be raised in the next release."""
                         strings[j] = _strencode('\x00')
                     string_ptrs[j] = strings[j]
                 issue485_workaround(grpid, varid, attname)
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_put_att_string(grpid, varid, attname, N, <const char**>string_ptrs)
             finally:
                 PyMem_Free(string_ptrs)
@@ -1942,14 +1964,14 @@ be raised in the next release."""
                 try:
                     if force_ncstring: raise UnicodeError
                     dats_ascii = _to_ascii(dats) # try to encode bytes as ascii string
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_put_att_text(grpid, varid, attname, lenarr, datstring)
                 except UnicodeError:
                     issue485_workaround(grpid, varid, attname)
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_put_att_string(grpid, varid, attname, 1, <const char**>&datstring)
             else:
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_put_att_text(grpid, varid, attname, lenarr, datstring)
         _ensure_nc_success(ierr, err_cls=AttributeError)
     # a 'regular' array type ('f4','i4','f8' etc)
@@ -1971,7 +1993,7 @@ be raised in the next release."""
         if value_arr.dtype.kind in 'iuf' and not value_arr.dtype.isnative:
             value_arr = value_arr.astype(value_arr.dtype.newbyteorder('='))
         lenarr = PyArray_SIZE(value_arr)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_put_att(grpid, varid, attname, xtype, lenarr,
                 PyArray_DATA(value_arr))
         _ensure_nc_success(ierr, err_cls=AttributeError)
@@ -1986,12 +2008,12 @@ cdef _get_types(group):
     cdef char namstring[NC_MAX_NAME+1]
     _grpid = group._grpid
     # get the number of user defined types in this group.
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_typeids(_grpid, &ntypes, NULL)
     _ensure_nc_success(ierr)
     if ntypes > 0:
         typeids = <nc_type *>malloc(sizeof(nc_type) * ntypes)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_typeids(_grpid, &ntypes, typeids)
         _ensure_nc_success(ierr)
     # create empty dictionary for CompoundType instances.
@@ -2002,7 +2024,7 @@ cdef _get_types(group):
     if ntypes > 0:
         for n in range(ntypes):
             xtype = typeids[n]
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_user_type(_grpid, xtype, namstring,
                                         NULL,NULL,NULL,&classp)
             _ensure_nc_success(ierr)
@@ -2050,7 +2072,7 @@ cdef _get_dims(group):
     cdef char namstring[NC_MAX_NAME+1]
     # get number of dimensions in this Group.
     _grpid = group._grpid
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_ndims(_grpid, &numdims)
     _ensure_nc_success(ierr)
     # create empty dictionary for dimensions.
@@ -2058,14 +2080,14 @@ cdef _get_dims(group):
     if numdims > 0:
         dimids = <int *>malloc(sizeof(int) * numdims)
         if group.data_model == 'NETCDF4':
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_dimids(_grpid, &numdims, dimids, 0)
             _ensure_nc_success(ierr)
         else:
             for n in range(numdims):
                 dimids[n] = n
         for n in range(numdims):
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_dimname(_grpid, dimids[n], namstring)
             _ensure_nc_success(ierr)
             name = namstring.decode('utf-8')
@@ -2081,18 +2103,18 @@ cdef _get_grps(group):
     cdef char namstring[NC_MAX_NAME+1]
     # get number of groups in this Group.
     _grpid = group._grpid
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_grps(_grpid, &numgrps, NULL)
     _ensure_nc_success(ierr)
     # create dictionary containing `Group` instances for groups in this group
     groups = dict()
     if numgrps > 0:
         grpids = <int *>malloc(sizeof(int) * numgrps)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_grps(_grpid, NULL, grpids)
         _ensure_nc_success(ierr)
         for n in range(numgrps):
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_grpname(grpids[n], namstring)
             _ensure_nc_success(ierr)
             name = namstring.decode('utf-8')
@@ -2113,7 +2135,7 @@ cdef _get_vars(group, bint auto_complex=False):
 
     # get number of variables in this Group.
     _grpid = group._grpid
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_nvars(_grpid, &numvars)
     _ensure_nc_success(ierr, err_cls=AttributeError)
     # create empty dictionary for variables.
@@ -2122,7 +2144,7 @@ cdef _get_vars(group, bint auto_complex=False):
         # get variable ids.
         varids = <int *>malloc(sizeof(int) * numvars)
         if group.data_model == 'NETCDF4':
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_varids(_grpid, &numvars, varids)
             _ensure_nc_success(ierr)
         else:
@@ -2132,17 +2154,17 @@ cdef _get_vars(group, bint auto_complex=False):
         for n in range(numvars):
             varid = varids[n]
             # get variable name.
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_varname(_grpid, varid, namstring)
             _ensure_nc_success(ierr)
             name = namstring.decode('utf-8')
             # get variable type.
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_vartype(_grpid, varid, &xtype)
             _ensure_nc_success(ierr)
             # get endian-ness of variable.
             endianness = None
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_var_endian(_grpid, varid, &iendian)
             if ierr == NC_NOERR:
                 if iendian == NC_ENDIAN_LITTLE:
@@ -2158,7 +2180,7 @@ cdef _get_vars(group, bint auto_complex=False):
                 if xtype == NC_STRING:
                     datatype = str
                 else:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_inq_user_type(_grpid, xtype, namstring_cmp,
                                                 NULL, NULL, NULL, &classp)
                     _ensure_nc_success(ierr)
@@ -2214,8 +2236,12 @@ cdef _get_vars(group, bint auto_complex=False):
             # create new variable instance.
             dimensions = tuple(_find_dim(group, d) for d in dimensions)
 
-            if auto_complex and <bint>pfnc_var_is_complex(_grpid, varid):
-                with nogil:
+            var_is_complex = False
+            if auto_complex:
+                with _nclock:
+                    var_is_complex = <bint>pfnc_var_is_complex(_grpid, varid)
+            if var_is_complex:
+                with _nclock, nogil:
                     ierr = pfnc_inq_var_complex_base_type(_grpid, varid, &complex_nc_type)
                 _ensure_nc_success(ierr)
                 # TODO: proper lookup
@@ -2258,10 +2284,10 @@ cdef int _inq_varndims(int ncid, int varid, bint auto_complex):
     cdef int ndims
 
     if auto_complex:
-        with nogil:
+        with _nclock, nogil:
             ierr = pfnc_inq_varndims(ncid, varid, &ndims)
     else:
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_varndims(ncid, varid, &ndims)
 
     _ensure_nc_success(ierr)
@@ -2276,10 +2302,10 @@ cdef _inq_vardimid(int ncid, int varid, bint auto_complex):
     cdef int* dimids = <int*> malloc(sizeof(int) * ndims)
 
     if auto_complex:
-        with nogil:
+        with _nclock, nogil:
             ierr = pfnc_inq_vardimid(ncid, varid, dimids)
     else:
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_vardimid(ncid, varid, dimids)
 
     _ensure_nc_success(ierr)
@@ -2563,7 +2589,6 @@ strings.
                 cmode |= NC_WRITE | NC_PERSIST
 
         if write_mode:
-            _set_default_format(format=format)
             if memory is not None:
                 if not __has_nc_create_mem__:
                     raise NetCDF4MissingFeatureException("nc_create_mem", "4.6.2")
@@ -2571,17 +2596,22 @@ strings.
                 # if memory is not None and mode='w', memory
                 # kwarg is interpreted as advisory size.
                 initialsize = <size_t>memory
-                with nogil:
-                    ierr = nc_create_mem(path, 0, initialsize, &grpid)
+                # the default format is global, so keep the lock until the file is created
+                with _nclock:
+                    _set_default_format(format=format)
+                    with nogil:
+                        ierr = nc_create_mem(path, 0, initialsize, &grpid)
                 self._inmemory = True # checked in close method
 
             else:
-                if parallel:
-                    with nogil:
-                        ierr = nc_create_par(path, cmode | parmode, mpicomm, mpiinfo, &grpid)
-                else:
-                    with nogil:
-                        ierr = nc_create(path, cmode, &grpid)
+                with _nclock:
+                    _set_default_format(format=format)
+                    if parallel:
+                        with nogil:
+                            ierr = nc_create_par(path, cmode | parmode, mpicomm, mpiinfo, &grpid)
+                    else:
+                        with nogil:
+                            ierr = nc_create(path, cmode, &grpid)
 
         elif read_mode and memory is not None:
             if not __has_nc_open_mem__:
@@ -2594,7 +2624,7 @@ strings.
             if result != 0:
                 raise ValueError(f"Unable to retrieve Buffer from {memory}")
 
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_open_mem(
                     <char *>path, 0, self._buffer.len, <void *>self._buffer.buf, &grpid
                 )
@@ -2602,10 +2632,10 @@ strings.
         else:
             # Read or append mode, flags already all set in cmode
             if parallel:
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_open_par(path, cmode | NC_MPIIO, mpicomm, mpiinfo, &grpid)
             else:
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_open(path, cmode, &grpid)
 
         _ensure_nc_success(ierr, err_cls=OSError, filename=filename_str)
@@ -2622,17 +2652,19 @@ strings.
         self.parent = None
         self.keepweakref = keepweakref
         self._ncstring_attrs__ = False
-        # get compound, vlen and enum types in the root Group.
-        self.cmptypes, self.vltypes, self.enumtypes = _get_types(self)
-        # get dimensions in the root group.
-        self.dimensions = _get_dims(self)
-        # get variables in the root Group.
-        self.variables = _get_vars(self, self.auto_complex)
-        # get groups in the root Group.
-        if self.data_model == 'NETCDF4':
-            self.groups = _get_grps(self)
-        else:
-            self.groups = dict()
+        # this makes many short calls, passing the lock between threads for each of them is slow.
+        with _nclock:
+            # get compound, vlen and enum types in the root Group.
+            self.cmptypes, self.vltypes, self.enumtypes = _get_types(self)
+            # get dimensions in the root group.
+            self.dimensions = _get_dims(self)
+            # get variables in the root Group.
+            self.variables = _get_vars(self, self.auto_complex)
+            # get groups in the root Group.
+            if self.data_model == 'NETCDF4':
+                self.groups = _get_grps(self)
+            else:
+                self.groups = dict()
 
     # these allow Dataset objects to be used via a "with" statement.
     def __enter__(self):
@@ -2690,7 +2722,7 @@ strings.
                 return self.parent.filepath()
             encoding = self._encoding or sys.getfilesystemencoding()
 
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_path(self._grpid, &pathlen, NULL)
         _ensure_nc_success(ierr)
 
@@ -2698,7 +2730,7 @@ strings.
         if not c_path:
             raise MemoryError()
         try:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_path(self._grpid, &pathlen, c_path)
             _ensure_nc_success(ierr)
 
@@ -2733,7 +2765,7 @@ strings.
 
     def _close(self, check_err):
         cdef int ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_close(self._grpid)
 
         if check_err:
@@ -2749,7 +2781,7 @@ strings.
     def _close_mem(self, check_err):
         cdef int ierr
         cdef NC_memio memio
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_close_memio(self._grpid, &memio)
 
         if check_err:
@@ -2785,7 +2817,12 @@ Is the Dataset open or closed?
         if self.get_variables_by_attributes:
             self.get_variables_by_attributes.cache_clear()
         if self._isopen:
-           self._close(False)
+            if _is_finalizing():
+                # a daemon thread that was reading may never release the lock
+                nc_close(self._grpid)
+                PyBuffer_Release(&self._buffer)
+            else:
+                self._close(False)
 
     def __reduce__(self):
         # raise error is user tries to pickle a Dataset object.
@@ -2797,18 +2834,18 @@ Is the Dataset open or closed?
 
 Writes all buffered data in the `Dataset` to the disk file."""
         cdef int ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_sync(self._grpid)
         _ensure_nc_success(ierr)
 
     def _redef(self):
         cdef int ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_redef(self._grpid)
 
     def _enddef(self):
         cdef int ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_enddef(self._grpid)
 
     def set_fill_on(self):
@@ -2825,7 +2862,7 @@ library corresponds to `set_fill_on`.  Data which are equal to the
 `_Fill_Value` indicate that the variable was created, but never written
 to."""
         cdef int oldmode, ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_set_fill(self._grpid, NC_FILL, &oldmode)
         _ensure_nc_success(ierr)
 
@@ -2839,7 +2876,7 @@ This will prevent the data from being pre-filled with fill values, which
 may result in some performance improvements. However, you must then make
 sure the data is actually written before being read."""
         cdef int oldmode, ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_set_fill(self._grpid, NC_NOFILL, &oldmode)
         _ensure_nc_success(ierr)
 
@@ -2873,7 +2910,7 @@ rename a `Dimension` named `oldname` to `newname`."""
             dim = self.dimensions[oldname]
         except KeyError:
             raise KeyError('%s not a valid dimension name' % oldname)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_rename_dim(self._grpid, dim._dimid, namstring)
         if self.data_model != 'NETCDF4': self._enddef()
 
@@ -3131,7 +3168,7 @@ rename a `Variable` named `oldname` to `newname`"""
         bytestr = _strencode(newname)
         namstring = bytestr
         if self.data_model != 'NETCDF4': self._redef()
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_rename_var(self._grpid, var._varid, namstring)
         if self.data_model != 'NETCDF4': self._enddef()
 
@@ -3250,7 +3287,7 @@ attributes."""
         bytestr = _strencode(name)
         attname = bytestr
         if self.data_model != 'NETCDF4': self._redef()
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_del_att(self._grpid, NC_GLOBAL, attname)
         if self.data_model != 'NETCDF4': self._enddef()
         _ensure_nc_success(ierr)
@@ -3297,7 +3334,7 @@ rename a `Dataset` or `Group` attribute named `oldname` to `newname`."""
         oldnamec = bytestr
         bytestr = _strencode(newname)
         newnamec = bytestr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_rename_att(self._grpid, NC_GLOBAL, oldnamec, newnamec)
         _ensure_nc_success(ierr)
 
@@ -3322,7 +3359,7 @@ rename a `Group` named `oldname` to `newname` (requires netcdf >= 4.3.1)."""
             grpid = grp._grpid
         except KeyError:
             raise KeyError('%s not a valid group name' % oldname)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_rename_grp(grpid, newnamec)
         _ensure_nc_success(ierr)
         # remove old key from groups dict.
@@ -3559,7 +3596,7 @@ attribute does not exist on the variable. For example,
         # private method to get name associated with instance.
         cdef int ierr
         cdef char namstring[NC_MAX_NAME+1]
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_grpname(self._grpid, namstring)
         _ensure_nc_success(ierr)
         return namstring.decode('utf-8')
@@ -3662,7 +3699,7 @@ to be installed and in `$PATH`.
         #    return False
 
         cdef int ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_filter_avail(self._grpid, H5Z_FILTER_BLOSC)
         return ierr == 0
 
@@ -3677,7 +3714,7 @@ to be installed and in `$PATH`.
         #    return False
 
         cdef int ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_filter_avail(self._grpid, H5Z_FILTER_ZSTD)
         return ierr == 0
 
@@ -3692,7 +3729,7 @@ to be installed and in `$PATH`.
         #    return False
 
         cdef int ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_filter_avail(self._grpid, H5Z_FILTER_BZIP2)
         return ierr == 0
 
@@ -3710,7 +3747,7 @@ to be installed and in `$PATH`.
         #    return False
 
         cdef int ierr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_filter_avail(self._grpid, H5Z_FILTER_SZIP)
         return ierr == 0
 
@@ -3776,7 +3813,7 @@ Additional read-only class variables:
             bytestr = _strencode(name)
             groupname = bytestr
             grpid = parent._grpid
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_def_grp(grpid, groupname, &self._grpid)
             _ensure_nc_success(ierr)
             self.cmptypes = dict()
@@ -3855,7 +3892,7 @@ Read-only class variables:
             else:
                 lendim = NC_UNLIMITED
             if grp.data_model != 'NETCDF4': grp._redef()
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_def_dim(self._grpid, dimname, lendim, &self._dimid)
             if grp.data_model != 'NETCDF4': grp._enddef()
             _ensure_nc_success(ierr)
@@ -3865,7 +3902,7 @@ Read-only class variables:
         cdef int err, _grpid
         cdef char namstring[NC_MAX_NAME+1]
         _grpid = self._grp._grpid
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_dimname(_grpid, self._dimid, namstring)
         _ensure_nc_success(ierr)
         return namstring.decode('utf-8')
@@ -3902,7 +3939,7 @@ Read-only class variables:
         # len(`Dimension` instance) returns current size of dimension
         cdef int ierr
         cdef size_t lengthp
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_dimlen(self._grpid, self._dimid, &lengthp)
         _ensure_nc_success(ierr)
         return lengthp
@@ -3922,7 +3959,7 @@ returns `True` if the `Dimension` instance is unlimited, `False` otherwise."""
         cdef int ierr, n, numunlimdims, ndims, nvars, ngatts, xdimid
         cdef int *unlimdimids
         if self._data_model == 'NETCDF4':
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_unlimdims(self._grpid, &numunlimdims, NULL)
             _ensure_nc_success(ierr)
             if numunlimdims == 0:
@@ -3930,7 +3967,7 @@ returns `True` if the `Dimension` instance is unlimited, `False` otherwise."""
             else:
                 unlimdimids = <int *>malloc(sizeof(int) * numunlimdims)
                 dimid = self._dimid
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_inq_unlimdims(self._grpid, &numunlimdims, unlimdimids)
                 _ensure_nc_success(ierr)
                 unlimdim_ids = []
@@ -3943,7 +3980,7 @@ returns `True` if the `Dimension` instance is unlimited, `False` otherwise."""
                     return False
         else: # if not NETCDF4, there is only one unlimited dimension.
             # nc_inq_unlimdims only works for NETCDF4.
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq(self._grpid, &ndims, &nvars, &ngatts, &xdimid)
             if self._dimid == xdimid:
                 return True
@@ -4307,7 +4344,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                 self._vltype = datatype
             xtype = datatype._nc_type
             # make sure this a valid user defined datatype defined in this Group
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_type(self._grpid, xtype, namstring, &type_size)
             _ensure_nc_success(ierr, extra_msg=error_info)
             # type ids are only unique within a file, so a CompoundType from
@@ -4347,7 +4384,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
             # any exceptions are raised.
             if grp.data_model != 'NETCDF4': grp._redef()
             # define variable.
-            with nogil:
+            with _nclock, nogil:
                 ierr = pfnc_def_var(self._grpid, varname, xtype, ndims,
                                   dimids, &self._varid)
             if ndims:
@@ -4363,13 +4400,13 @@ behavior is similar to Fortran or Matlab, but different than numpy.
             # of vars are created.  This change only lasts as long as file is
             # open.
             if grp.data_model.startswith('NETCDF4') and chunk_cache is not None:
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_get_var_chunk_cache(self._grpid, self._varid, &sizep,
                            &nelemsp, &preemptionp)
                 _ensure_nc_success(ierr, extra_msg=error_info)
                 # reset chunk cache size, leave other parameters unchanged.
                 sizep = chunk_cache
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_set_var_chunk_cache(self._grpid, self._varid, sizep,
                            nelemsp, preemptionp)
                 _ensure_nc_success(ierr, extra_msg=error_info)
@@ -4386,10 +4423,10 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                     if zlib:
                         icomplevel = complevel
                         if shuffle:
-                            with nogil:
+                            with _nclock, nogil:
                                 ierr = nc_def_var_deflate(self._grpid, self._varid, 1, 1, icomplevel)
                         else:
-                            with nogil:
+                            with _nclock, nogil:
                                 ierr = nc_def_var_deflate(self._grpid, self._varid, 0, 1, icomplevel)
                         if ierr != NC_NOERR:
                             if grp.data_model != 'NETCDF4': grp._enddef()
@@ -4403,7 +4440,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                         except KeyError:
                             raise ValueError("unknown szip coding ('ec' or 'nn' supported)")
                         iszip_pixels_per_block = szip_pixels_per_block
-                        with nogil:
+                        with _nclock, nogil:
                             ierr = nc_def_var_szip(self._grpid, self._varid, iszip_coding, iszip_pixels_per_block)
                         if ierr != NC_NOERR:
                             if grp.data_model != 'NETCDF4':
@@ -4415,7 +4452,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                             raise NetCDF4MissingFeatureException("compression='zstd'", "4.9.0")
 
                         icomplevel = complevel
-                        with nogil:
+                        with _nclock, nogil:
                             ierr = nc_def_var_zstandard(self._grpid, self._varid, icomplevel)
                         if ierr != NC_NOERR:
                             if grp.data_model != 'NETCDF4':
@@ -4427,7 +4464,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                             raise NetCDF4MissingFeatureException("compression='bzip2'", "4.9.0")
 
                         icomplevel = complevel
-                        with nogil:
+                        with _nclock, nogil:
                             ierr = nc_def_var_bzip2(self._grpid, self._varid, icomplevel)
                         if ierr != NC_NOERR:
                             if grp.data_model != 'NETCDF4':
@@ -4442,7 +4479,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                         iblosc_shuffle = blosc_shuffle
                         iblosc_blocksize = 0 # not currently used by c lib
                         iblosc_complevel = complevel
-                        with nogil:
+                        with _nclock, nogil:
                             ierr = nc_def_var_blosc(self._grpid, self._varid,
                                                     iblosc_compressor,
                                                     iblosc_complevel,iblosc_blocksize,
@@ -4454,7 +4491,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
 
                 # set checksum.
                 if fletcher32 and ndims: # don't bother for scalar variable
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_def_var_fletcher32(self._grpid, self._varid, 1)
                     if ierr != NC_NOERR:
                         if grp.data_model != 'NETCDF4': grp._enddef()
@@ -4481,7 +4518,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                                 raise ValueError(msg)
                             chunksizesp[n] = chunksizes[n]
                     if chunksizes is not None or contiguous:
-                        with nogil:
+                        with _nclock, nogil:
                             ierr = nc_def_var_chunking(self._grpid, self._varid, icontiguous, chunksizesp)
                         free(chunksizesp)
                         if ierr != NC_NOERR:
@@ -4491,7 +4528,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                 # set endian-ness of variable
                 if endian != 'native':
                     _nc_endian = NC_ENDIAN_LITTLE if endian == "little" else NC_ENDIAN_BIG
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_def_var_endian(self._grpid, self._varid, _nc_endian)
                     _ensure_nc_success(ierr, extra_msg=error_info)
 
@@ -4507,15 +4544,16 @@ behavior is similar to Fortran or Matlab, but different than numpy.
 
                     nsd = significant_digits
                     if quantize_mode == 'BitGroom':
-                        with nogil:
+                        with _nclock, nogil:
                             ierr = nc_def_var_quantize(self._grpid,
                                    self._varid, NC_QUANTIZE_BITGROOM, nsd)
                     elif quantize_mode == 'GranularBitRound':
-                        with nogil:
+                        with _nclock, nogil:
                             ierr = nc_def_var_quantize(self._grpid,
                                    self._varid, NC_QUANTIZE_GRANULARBR, nsd)
                     elif quantize_mode == 'BitRound':
-                        ierr = nc_def_var_quantize(self._grpid,
+                        with _nclock, nogil:
+                            ierr = nc_def_var_quantize(self._grpid,
                                    self._varid, NC_QUANTIZE_BITROUND, nsd)
                     else:
                         raise ValueError("'quantize_mode' keyword argument must be 'BitGroom','GranularBitRound' or 'BitRound', got '%s'" % quantize_mode)
@@ -4531,7 +4569,7 @@ behavior is similar to Fortran or Matlab, but different than numpy.
                 if fill_value is False:
                     # no filling for this variable if fill_value==False.
                     if self._isprimitive:
-                        with nogil:
+                        with _nclock, nogil:
                             ierr = nc_def_var_fill(self._grpid, self._varid, 1, NULL)
                     if ierr != NC_NOERR:
                         if grp.data_model != 'NETCDF4': grp._enddef()
@@ -4610,10 +4648,12 @@ does not do anything."""
 
         error_info = f"(variable '{name}', group '{self._grp.name}')"
 
-        if <bint>pfnc_var_is_complex_type(self._grpid, self._varid):
+        with _nclock:
+            is_complex_type = <bint>pfnc_var_is_complex_type(self._grpid, self._varid)
+        if is_complex_type:
             self._isprimitive = False
             self._iscompound = True
-            with nogil:
+            with _nclock, nogil:
                 ierr = pfnc_inq_var_complex_base_type(self._grpid, self._varid, &complex_typeid)
             _ensure_nc_success(ierr, extra_msg=error_info)
 
@@ -4624,10 +4664,10 @@ does not do anything."""
                 self._grp, compound_complex_type, "complex", typeid=complex_typeid
             )
         else:
-            with nogil:
+            with _nclock, nogil:
                 ierr = pfnc_get_complex_dim(self._grpid, &complex_dim_id)
             _ensure_nc_success(ierr, extra_msg=error_info)
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_dimname(self._grpid, complex_dim_id, name)
             _ensure_nc_success(ierr, extra_msg=error_info)
             self._grp.dimensions[name.decode("utf-8")] = Dimension(
@@ -4680,7 +4720,7 @@ does not do anything."""
             # per-variable basis for classic files.
             no_fill=0
         else:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_var_fill(self._grpid,self._varid,&no_fill,NULL)
             _ensure_nc_success(ierr)
         if self._isprimitive:
@@ -4711,7 +4751,7 @@ does not do anything."""
         # loop over dimensions, retrieve names.
         dimensions = ()
         for dimid in dimids:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_dimname(self._grpid, dimid, namstring)
             _ensure_nc_success(ierr)
             name = namstring.decode('utf-8')
@@ -4724,7 +4764,7 @@ does not do anything."""
         cdef int err, _grpid
         cdef char namstring[NC_MAX_NAME+1]
         _grpid = self._grp._grpid
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_varname(_grpid, self._varid, namstring)
         _ensure_nc_success(ierr)
         return namstring.decode('utf-8')
@@ -4791,7 +4831,7 @@ return the fill value associated with this `Variable` (returns `None` if data is
 pre-filled). Works even if default fill value was used, and `_FillValue` attribute
 does not exist."""
         cdef int ierr, no_fill
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_var_fill(self._grpid,self._varid,&no_fill,NULL)
         _ensure_nc_success(ierr)
         if no_fill == 1: # no filling for this variable
@@ -4806,7 +4846,8 @@ does not exist."""
                 if self._isprimitive:
                     #return numpy.array(default_fillvals[self.dtype.str[1:]],self.dtype)
                     fillval = numpy.empty((),self.dtype)
-                    ierr=nc_inq_var_fill(self._grpid,self._varid,&no_fill,PyArray_DATA(fillval))
+                    with _nclock:
+                        ierr = nc_inq_var_fill(self._grpid,self._varid,&no_fill,PyArray_DATA(fillval))
                     _ensure_nc_success(ierr)
                     return fillval
                 else:
@@ -4891,7 +4932,7 @@ attributes."""
         bytestr = _strencode(name)
         attname = bytestr
         if self._grp.data_model != 'NETCDF4': self._grp._redef()
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_del_att(self._grpid, self._varid, attname)
         if self._grp.data_model != 'NETCDF4': self._grp._enddef()
         _ensure_nc_success(ierr)
@@ -4916,32 +4957,32 @@ return dictionary containing HDF5 filter parameters."""
         cdef unsigned int iblosc_complevel=0
         filtdict = {'zlib':False,'szip':False,'zstd':False,'bzip2':False,'blosc':False,'shuffle':False,'complevel':0,'fletcher32':False}
         if self._grp.data_model not in ['NETCDF4_CLASSIC','NETCDF4']: return
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_var_deflate(self._grpid, self._varid, &ishuffle, &ideflate, &icomplevel)
         _ensure_nc_success(ierr)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_var_fletcher32(self._grpid, self._varid, &ifletcher32)
         _ensure_nc_success(ierr)
         if __has_zstandard_support__:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_var_zstandard(self._grpid, self._varid, &izstd,\
                        &icomplevel_zstd)
             if ierr != 0: izstd=0
             # _ensure_nc_success(ierr)
         if __has_bzip2_support__:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_var_bzip2(self._grpid, self._varid, &ibzip2,\
                        &icomplevel_bzip2)
             if ierr != 0: ibzip2=0
             #_ensure_nc_success(ierr)
         if __has_blosc_support__:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_var_blosc(self._grpid, self._varid, &iblosc,\
                        &iblosc_compressor,&iblosc_complevel,&iblosc_blocksize,&iblosc_shuffle)
             if ierr != 0: iblosc=0
             #_ensure_nc_success(ierr)
         if __has_szip_support__:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_var_szip(self._grpid, self._varid, &iszip_coding,\
                        &iszip_pixels_per_block)
             if ierr != 0:
@@ -4988,7 +5029,7 @@ Returns None if quantization not active.
         if self._grp.data_model not in ['NETCDF4_CLASSIC','NETCDF4']:
             return None
 
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_var_quantize(self._grpid, self._varid, &quantize_mode, &nsd)
         _ensure_nc_success(ierr)
         if quantize_mode == NC_NOQUANTIZE:
@@ -5013,7 +5054,7 @@ return endian-ness (`little,big,native`) of variable (as stored in HDF5 file).""
         cdef int ierr, iendian
         if self._grp.data_model not in ['NETCDF4_CLASSIC','NETCDF4']:
             return 'native'
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_var_endian(self._grpid, self._varid, &iendian)
         _ensure_nc_success(ierr)
         if iendian == NC_ENDIAN_LITTLE:
@@ -5036,7 +5077,7 @@ each dimension is returned."""
         if self._grp.data_model not in ['NETCDF4_CLASSIC','NETCDF4']: return None
         ndims = self.ndim
         chunksizesp = <size_t *>malloc(sizeof(size_t) * ndims)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_var_chunking(self._grpid, self._varid, &icontiguous, chunksizesp)
         _ensure_nc_success(ierr)
         chunksizes=[]
@@ -5058,7 +5099,7 @@ details."""
         cdef int ierr
         cdef size_t sizep, nelemsp
         cdef float preemptionp
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_get_var_chunk_cache(self._grpid, self._varid, &sizep,
                    &nelemsp, &preemptionp)
         _ensure_nc_success(ierr)
@@ -5089,7 +5130,7 @@ details."""
             preemptionp = preemption
         else:
             preemptionp = preemption_orig
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_set_var_chunk_cache(self._grpid, self._varid, sizep,
                    nelemsp, preemptionp)
         _ensure_nc_success(ierr)
@@ -5167,7 +5208,7 @@ rename a `Variable` attribute named `oldname` to `newname`."""
         oldnamec = bytestr
         bytestr = _strencode(newname)
         newnamec = bytestr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_rename_att(self._grpid, self._varid, oldnamec, newnamec)
         _ensure_nc_success(ierr)
 
@@ -5573,7 +5614,7 @@ rename a `Variable` attribute named `oldname` to `newname`."""
             encoding = getattr(self,'_Encoding','utf-8')
             bytestr = _strencode(data,encoding=encoding)
             strdata[0] = bytestr
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_put_vara(self._grpid, self._varid,
                                    startp, countp, strdata)
             _ensure_nc_success(ierr)
@@ -5585,7 +5626,7 @@ rename a `Variable` attribute named `oldname` to `newname`."""
             vldata = <nc_vlen_t *>malloc(sizeof(nc_vlen_t))
             vldata[0].len = PyArray_SIZE(data2)
             vldata[0].p = PyArray_DATA(data2)
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_put_vara(self._grpid, self._varid,
                                    startp, countp, vldata)
             _ensure_nc_success(ierr)
@@ -6047,15 +6088,15 @@ NC_CHAR).
                 data = data.byteswap()
             # strides all 1 or scalar variable, use put_vara (faster)
             if dtype_is_complex(self.dtype):
-                with nogil:
+                with _nclock, nogil:
                     ierr = pfnc_put_vars(self._grpid, self._varid,
                                          startp, countp, stridep, PyArray_DATA(data))
             elif sum(stride) == ndims or ndims == 0:
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_put_vara(self._grpid, self._varid,
                                        startp, countp, PyArray_DATA(data))
             else:
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_put_vars(self._grpid, self._varid,
                                        startp, countp, stridep, PyArray_DATA(data))
             _ensure_nc_success(ierr)
@@ -6080,11 +6121,11 @@ NC_CHAR).
                     strdata[i] = data[i]
                 # strides all 1 or scalar variable, use put_vara (faster)
                 if sum(stride) == ndims or ndims == 0:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_put_vara(self._grpid, self._varid,
                                            startp, countp, strdata)
                 else:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_put_vars(self._grpid, self._varid,
                                            startp, countp, stridep, strdata)
                 _ensure_nc_success(ierr)
@@ -6108,11 +6149,11 @@ NC_CHAR).
                     databuff = databuff + PyArray_STRIDES(data)[0]
                 # strides all 1 or scalar variable, use put_vara (faster)
                 if sum(stride) == ndims or ndims == 0:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_put_vara(self._grpid, self._varid,
                                            startp, countp, vldata)
                 else:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_put_vars(self._grpid, self._varid,
                                            startp, countp, stridep, vldata)
                 _ensure_nc_success(ierr)
@@ -6172,16 +6213,16 @@ NC_CHAR).
             # if count contains a zero element, no data is being read
             if 0 not in count:
                 if dtype_is_complex(self.dtype):
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = pfnc_get_vars(self._grpid, self._varid,
                                              startp, countp, stridep,
                                              PyArray_DATA(data))
                 elif sum(stride) == ndims or ndims == 0:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_get_vara(self._grpid, self._varid,
                                            startp, countp, PyArray_DATA(data))
                 else:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_get_vars(self._grpid, self._varid,
                                            startp, countp, stridep,
                                            PyArray_DATA(data))
@@ -6203,11 +6244,11 @@ NC_CHAR).
                 strdata = <char **>malloc(sizeof(char *) * totelem)
                 # strides all 1 or scalar variable, use get_vara (faster)
                 if sum(stride) == ndims or ndims == 0:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_get_vara(self._grpid, self._varid,
                                            startp, countp, strdata)
                 else:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_get_vars(self._grpid, self._varid,
                                            startp, countp, stridep, strdata)
                 if ierr == NC_EINVALCOORDS:
@@ -6227,7 +6268,7 @@ NC_CHAR).
                 # reshape the output array
                 data = numpy.reshape(data, shapeout)
                 # free string data internally allocated in netcdf C lib
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_free_string(totelem, strdata)
                 # free the pointer array
                 free(strdata)
@@ -6240,11 +6281,11 @@ NC_CHAR).
                     vldata[i].p = <void*>0
                 # strides all 1 or scalar variable, use get_vara (faster)
                 if sum(stride) == ndims or ndims == 0:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_get_vara(self._grpid, self._varid,
                                            startp, countp, vldata)
                 else:
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_get_vars(self._grpid, self._varid,
                                            startp, countp, stridep, vldata)
                 if ierr == NC_EINVALCOORDS:
@@ -6262,7 +6303,7 @@ NC_CHAR).
                 # reshape the output array
                 data = numpy.reshape(data, shapeout)
                 # free vlen data internally allocated in netcdf C lib
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_free_vlens(totelem, vldata)
                 # free the pointer array
                 free(vldata)
@@ -6296,7 +6337,7 @@ NC_CHAR).
             return
 
         mode = NC_COLLECTIVE if value else NC_INDEPENDENT
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_var_par_access(self._grpid, self._varid,
                    mode)
         _ensure_nc_success(ierr)
@@ -6455,7 +6496,7 @@ cdef _def_compound(grp, object dt, object dtype_name):
     namstring = bytestr
     size = dt.itemsize
     grpid = grp._grpid
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_def_compound(grpid, size, namstring, &xtype)
     _ensure_nc_success(ierr)
     names = list(dt.fields.keys())
@@ -6474,7 +6515,7 @@ cdef _def_compound(grp, object dt, object dtype_name):
                 xtype_tmp = _nptonctype[format.str[1:]]
             except KeyError:
                 raise ValueError('Unsupported compound type element')
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_insert_compound(grpid, xtype, namstring,
                                           offset, xtype_tmp)
             _ensure_nc_success(ierr)
@@ -6484,7 +6525,7 @@ cdef _def_compound(grp, object dt, object dtype_name):
                 xtype_tmp = _find_cmptype(grp, format)
                 bytestr = _strencode(name)
                 nested_namstring = bytestr
-                with nogil:
+                with _nclock, nogil:
                     ierr = nc_insert_compound(grpid, xtype,\
                                               nested_namstring,\
                                               offset, xtype_tmp)
@@ -6499,7 +6540,7 @@ cdef _def_compound(grp, object dt, object dtype_name):
                         xtype_tmp = _nptonctype[format.subdtype[0].str[1:]]
                     except KeyError:
                         raise ValueError('Unsupported compound type element')
-                    with nogil:
+                    with _nclock, nogil:
                         ierr = nc_insert_array_compound(grpid,xtype,namstring,
                            offset,xtype_tmp,ndims,dim_sizes)
                     _ensure_nc_success(ierr)
@@ -6511,7 +6552,7 @@ cdef _def_compound(grp, object dt, object dtype_name):
                 #   xtype_tmp = _find_cmptype(grp, format.subdtype[0])
                 #   bytestr = _strencode(name)
                 #   nested_namstring = bytestr
-                #   with nogil:
+                #   with _nclock, nogil:
                 #       ierr = nc_insert_array_compound(grpid,xtype,\
                 #                                       nested_namstring,\
                 #                                       offset,xtype_tmp,\
@@ -6562,7 +6603,7 @@ cdef _read_compound(group, nc_type xtype, endian=None):
     cdef char cmp_namstring[NC_MAX_NAME+1]
     # get name and number of fields.
     _grpid = group._grpid
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_compound(_grpid, xtype, cmp_namstring, &size, &nfields)
     _ensure_nc_success(ierr)
     name = cmp_namstring.decode('utf-8')
@@ -6571,7 +6612,7 @@ cdef _read_compound(group, nc_type xtype, endian=None):
     formats = []
     offsets = []
     for nf in range(nfields):
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_compound_field(_grpid,
                                          xtype,
                                          nf,
@@ -6582,7 +6623,7 @@ cdef _read_compound(group, nc_type xtype, endian=None):
                                          NULL)
         _ensure_nc_success(ierr)
         dim_sizes = <int *>malloc(sizeof(int) * numdims)
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_compound_field(_grpid,
                                          xtype,
                                          nf,
@@ -6607,7 +6648,7 @@ cdef _read_compound(group, nc_type xtype, endian=None):
             if endian is not None:
                 format = endian + format
         except KeyError:
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_inq_user_type(_grpid,
                        field_typeid,NULL,NULL,NULL,NULL,&classp)
             if classp == NC_COMPOUND: # a compound type
@@ -6715,7 +6756,7 @@ cdef _def_vlen(grp, object dt, object dtype_name):
             # find netCDF primitive data type corresponding to
             # specified numpy data type.
             xtype_tmp = _nptonctype[dt.str[1:]]
-            with nogil:
+            with _nclock, nogil:
                 ierr = nc_def_vlen(grpid, namstring, xtype_tmp, &xtype);
             _ensure_nc_success(ierr)
         else:
@@ -6736,7 +6777,7 @@ cdef _read_vlen(group, nc_type xtype, endian=None):
         dt = str
         name = None
     else:
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_vlen(grpid, xtype, vl_namstring, &vlsize, &base_xtype)
         _ensure_nc_success(ierr)
         name = vl_namstring.decode('utf-8')
@@ -6820,7 +6861,7 @@ cdef _def_enum(grp, object dt, object dtype_name, object enum_dict):
         # find netCDF primitive data type corresponding to
         # specified numpy data type.
         xtype_tmp = _intnptonctype[dt.str[1:]]
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_def_enum(grpid, xtype_tmp, namstring, &xtype)
         _ensure_nc_success(ierr)
     else:
@@ -6831,7 +6872,7 @@ cdef _def_enum(grp, object dt, object dtype_name, object enum_dict):
         value_arr = numpy.array(enum_dict[field],dt)
         bytestr = _strencode(field)
         namstring = bytestr
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_insert_enum(grpid, xtype, namstring,
                    PyArray_DATA(value_arr))
         _ensure_nc_success(ierr)
@@ -6849,7 +6890,7 @@ cdef _read_enum(group, nc_type xtype, endian=None):
     cdef size_t nmembers
     grpid = group._grpid
     # get name, datatype, and number of members.
-    with nogil:
+    with _nclock, nogil:
         ierr = nc_inq_enum(grpid, xtype, enum_namstring, &base_xtype, NULL,\
                 &nmembers)
     _ensure_nc_success(ierr)
@@ -6864,7 +6905,7 @@ cdef _read_enum(group, nc_type xtype, endian=None):
     enum_dict = {}
     enum_val = numpy.empty(1,dt)
     for nmem in range(nmembers):
-        with nogil:
+        with _nclock, nogil:
             ierr = nc_inq_enum_member(grpid, xtype, nmem, \
                                       enum_namstring,PyArray_DATA(enum_val))
         _ensure_nc_success(ierr)
