@@ -13,6 +13,8 @@
  * Hold a lock while calling the netCDF and HDF5 libraries, so that netCDF4 can be used
    from several threads. This crashed or raised "NetCDF: HDF error" since the GIL is
    released for the calls (issues #844, #1192, #1452).
+ * Read large amounts of uncompressed data from local netCDF-4 files without holding
+   that lock, so that several threads can read at the same time. Needs HDF5 1.14.3 or later.
 
  version 1.7.6 (tag v1.7.6rel)
  =============================

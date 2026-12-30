@@ -8,6 +8,21 @@ cdef extern from "H5public.h":
     ctypedef int herr_t
     int H5get_libversion( unsigned int *majnum, unsigned int *minnum, unsigned int *relnum ) nogil
  
+# read uncompressed data without the HDF5 library
+cdef extern from "direct_read.h":
+    ctypedef unsigned long long uint64_t
+    ctypedef struct direct_layout:
+        pass
+    int HAS_DIRECT_READ
+    int direct_open(const char *path, const char *name, const char *alt_name, int ndims,
+                    size_t itemsize, unsigned long long dev, unsigned long long ino,
+                    direct_layout *layout, uint64_t **address, size_t *naddress, int *fd) nogil
+    int direct_claim(const direct_layout *layout, uint64_t *address, const size_t *start,
+                     const size_t *count, size_t cache_size) nogil
+    int direct_read(int fd, const direct_layout *layout, const uint64_t *address,
+                    const size_t *start, const size_t *count, void *out) nogil
+    void direct_close(int fd) nogil
+
 cdef extern from *:
     ctypedef char* const_char_ptr "const char*"
  

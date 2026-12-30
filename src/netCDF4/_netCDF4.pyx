@@ -1056,7 +1056,9 @@ are collective.  There are a couple of important limitations of parallel IO:
 
 ***Using threads:***  The underlying netcdf-c and HDF5 libraries are not thread-safe, so netcdf4-python only
 lets one thread at a time call them. Other threads wait, also if they use a different file. Python code and the masking,
-scaling and other processing of the data can still run in parallel. The lock does not protect a sequence of operations,
+scaling and other processing of the data can still run in parallel. So can reads of at least 1 MiB from uncompressed
+variables in local netCDF-4 files that are opened with `mode='r'`: the libraries are only used to look up where the
+data is, and the data is then read without them (needs HDF5 1.14.3 or later, not on Windows or with parallel HDF5). The lock does not protect a sequence of operations,
 so writing to a `Dataset` that is also used by other threads needs a lock in the application. Other packages that
 use the same copy of the netcdf-c or HDF5 library in the same process are not covered by the lock either.
 
@@ -1836,6 +1838,15 @@ def _set_default_format(object format='NETCDF4'):
         ierr = nc_set_default_format(formatid, NULL)
     _ensure_nc_success(ierr)
 
+def _file_id(filename):
+    # Private function to get the absolute path, device and inode of a local file
+    try:
+        path = os.path.abspath(os.fsencode(filename))
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    return path, st.st_dev, st.st_ino
+
 cdef _get_format(int grpid):
     # Private function to get the netCDF file format
     cdef int ierr, formatp
@@ -2398,6 +2409,7 @@ references to the parent Dataset or Group.
 strings.
     """
     cdef object __weakref__, _inmemory, _encoding
+    cdef object _direct_file # (path, device, inode) if variables can use direct reads
     cdef public int _grpid
     cdef public int _isopen
     cdef Py_buffer _buffer
@@ -2553,6 +2565,7 @@ strings.
             parmode = NC_MPIIO | _cmode_dict[format]
 
         self._inmemory = False
+        self._direct_file = direct_file = None
         self.auto_complex = auto_complex
 
         # mode='x' is the same as mode='w' with clobber=False
@@ -2630,6 +2643,8 @@ strings.
                 )
 
         else:
+            if HAS_DIRECT_READ and read_mode and not parallel and not diskless:
+                direct_file = _file_id(filename)
             # Read or append mode, flags already all set in cmode
             if parallel:
                 with _nclock, nogil:
@@ -2646,6 +2661,9 @@ strings.
         # file_format for backwards compatibility.
         self.file_format = self.data_model
         self.disk_format = _get_full_format(grpid)
+        # don't use direct reads if the file was replaced while it was opened
+        if direct_file is not None and self.disk_format == 'HDF5' and direct_file == _file_id(filename):
+            self._direct_file = direct_file
         self._grpid = grpid
         self._isopen = 1
         self.path = '/'
@@ -3987,6 +4005,9 @@ returns `True` if the `Dimension` instance is unlimited, `False` otherwise."""
             else:
                 return False
 
+# smaller reads always use netcdf-c, looking up where the data is takes about 50 us
+cdef size_t _DIRECT_MIN_BYTES = 1024 * 1024
+
 cdef class Variable:
     """
 A netCDF `Variable` is used to read and write netCDF data.  They are
@@ -4064,6 +4085,10 @@ behavior is similar to Fortran or Matlab, but different than numpy.
 **`size`**: The number of stored elements.
     """
     cdef public int _varid, _grpid, _nunlimdim
+    cdef uint64_t *_chunk_address # where the chunks are in the file, for direct reads
+    cdef size_t _nchunk_address
+    cdef direct_layout _layout
+    cdef readonly bint _no_direct_read
     cdef public _name, ndim, dtype, mask, scale, always_mask, chartostring,  _isprimitive, \
     _iscompound, _isvlen, _isenum, _grp, _cmptype, _vltype, _enumtype,\
     __orthogonal_indexing__, _has_lsd, _use_get_vars, _ncstring_attrs__, auto_complex
@@ -6163,6 +6188,66 @@ NC_CHAR).
         free(countp)
         free(stridep)
 
+    def __dealloc__(self):
+        free(self._chunk_address)
+
+    cdef bint _get_direct(self, size_t *startp, size_t *countp, ndarray data):
+        """Private method to read data without holding the library lock while the data is
+        copied. Returns False if this isn't possible, then netcdf-c has to be used."""
+        cdef direct_layout layout
+        cdef int ierr, fd, ndims
+        cdef size_t itemsize, cache_size, cache_nelems
+        cdef float cache_preemption
+        cdef unsigned long long dev, ino
+        cdef const char *c_path
+        cdef const char *c_name
+        cdef const char *c_alt_name
+        cdef void *out = PyArray_DATA(data)
+        if self._no_direct_read:
+            return False
+        root = self._grp
+        while root.parent is not None:
+            root = root.parent
+        direct_file = (<Dataset>root)._direct_file if isinstance(root, Dataset) else None
+        if direct_file is None:
+            self._no_direct_read = True
+            return False
+        path, dev, ino = direct_file
+        group = self._grp.path.rstrip('/')
+        name = _strencode(f"{group}/{self._name}", 'utf-8')
+        alt_name = _strencode(f"{group}/_nc4_non_coord_{self._name}", 'utf-8')
+        c_path = path
+        c_name = name
+        c_alt_name = alt_name
+        ndims = data.ndim
+        itemsize = data.itemsize
+        with _nclock:
+            if not root._isopen:
+                return False
+            ierr = nc_get_var_chunk_cache(self._grpid, self._varid, &cache_size,
+                                          &cache_nelems, &cache_preemption)
+            if ierr != NC_NOERR:
+                return False
+            if self._chunk_address != NULL and direct_claim(
+                    &self._layout, self._chunk_address, startp, countp, cache_size) != 0:
+                return False
+            known = self._chunk_address != NULL
+            with nogil:
+                ierr = direct_open(c_path, c_name, c_alt_name, ndims, itemsize, dev, ino,
+                                   &layout, &self._chunk_address, &self._nchunk_address, &fd)
+            if ierr != 0:
+                self._no_direct_read = True
+                return False
+            if not known:
+                self._layout = layout
+                if direct_claim(&layout, self._chunk_address, startp, countp, cache_size) != 0:
+                    direct_close(fd)
+                    return False
+        with nogil:
+            ierr = direct_read(fd, &layout, self._chunk_address, startp, countp, out)
+            direct_close(fd)
+        return ierr == 0
+
     def _get(self,start,count,stride):
         """Private method to retrieve data from a netCDF variable"""
         cdef int ierr, ndims
@@ -6218,9 +6303,13 @@ NC_CHAR).
                                              startp, countp, stridep,
                                              PyArray_DATA(data))
                 elif sum(stride) == ndims or ndims == 0:
-                    with _nclock, nogil:
-                        ierr = nc_get_vara(self._grpid, self._varid,
-                                           startp, countp, PyArray_DATA(data))
+                    if (self._isprimitive and data.nbytes >= _DIRECT_MIN_BYTES
+                            and self._get_direct(startp, countp, data)):
+                        ierr = NC_NOERR
+                    else:
+                        with _nclock, nogil:
+                            ierr = nc_get_vara(self._grpid, self._varid,
+                                               startp, countp, PyArray_DATA(data))
                 else:
                     with _nclock, nogil:
                         ierr = nc_get_vars(self._grpid, self._varid,

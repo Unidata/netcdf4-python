@@ -19,6 +19,7 @@ include src/netCDF4/py.typed
 include src/netCDF4/*.pyi
 include include/netCDF4.pxi
 include include/mpi-compat.h
+include include/direct_read.h
 include include/membuf.pyx
 include include/netcdf-compat.h
 include include/no_parallel_support_imports.pxi.in
