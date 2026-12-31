@@ -10,6 +10,9 @@
    when nc_get_vars is not used. They raised an error or selected the wrong elements.
  * Fix InvalidVersion error when using diskless=True with a development version
    of netcdf-c.
+ * Write NaN to integer variables as missing (missing_value or _FillValue). It was
+   cast to an integer, so it was stored as an arbitrary valid value, e.g. zero in
+   'i2' variables, which is read back as add_offset if the data is packed.
 
  version 1.7.6 (tag v1.7.6rel)
  =============================

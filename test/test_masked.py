@@ -1,5 +1,6 @@
 import sys
 import unittest
+from typing import Any
 import os
 import tempfile
 import numpy as np
@@ -235,6 +236,42 @@ class DefaultFillValueTestCase(unittest.TestCase):
                     self.assertEqual(result.dtype, np.dtype('u1'))
                     assert_array_equal(ma.getmaskarray(result), mask)
                     assert_array_equal(result.data, data)
+
+    def test_write_nan_to_integer(self):
+        """NaN is written to integer variables as missing"""
+        data = np.array([280, np.nan, 281, np.nan])
+        masked = ma.array(data, mask=[False, False, False, True])
+        # the values under the mask can be NaN too
+        inputs: dict[str, Any] = {
+            'array': data, 'masked': masked, 'f4': data.astype('f4'),
+            'invalid': ma.masked_invalid(data), 'list': data.tolist()}
+        for dtype in ['i1', 'u1', 'i2', 'u2', 'i4', 'u4', 'i8', 'u8']:
+            for name, values in inputs.items():
+                with self.subTest(dtype=dtype, input=name), \
+                     netCDF4.Dataset(self.file, 'w') as nc:
+                    nc.createDimension('x', 4)
+                    packed = nc.createVariable('packed', dtype, ('x',), fill_value=99)
+                    packed.scale_factor = 0.5
+                    packed.add_offset = 270.
+                    packed[:] = values
+                    assert_array_equal(ma.getmaskarray(packed[:]), np.isnan(data))
+                    assert_array_equal(packed[:].compressed(), [280, 281])
+                    packed.set_auto_maskandscale(False)
+                    assert_array_equal(packed[:], [20, 99, 22, 99])
+
+    def test_write_nan_to_integer_missing_value(self):
+        """missing_value and the default fill value are used for NaN"""
+        with netCDF4.Dataset(self.file, 'w') as nc:
+            nc.createDimension('x', 2)
+            v = nc.createVariable('missing', 'i4', ('x',))
+            v.missing_value = np.int32(-1)
+            nc.createVariable('default', 'i4', ('x',))
+            for v in nc.variables.values():
+                v[:] = np.array([1, np.nan])
+                assert_array_equal(ma.getmaskarray(v[:]), [False, True])
+            nc.set_auto_maskandscale(False)
+            assert_array_equal(nc['missing'][:], [1, -1])
+            assert_array_equal(nc['default'][:], [1, netCDF4.default_fillvals['i4']])
 
 if __name__ == '__main__':
     unittest.main()
