@@ -212,6 +212,35 @@ class DefaultFillValueTestCase(unittest.TestCase):
                 with self.subTest(dtype=dtype):
                     assert_array_equal(ma.getmaskarray(nc[dtype][:]), [True, False, False])
 
+    def test_write_masked_without_autoscale(self):
+        """masked values are filled if only automatic scaling is off"""
+        data = ma.array([1, 2, 3], 'i2', mask=[False, True, False])
+        with netCDF4.Dataset(self.file, 'w') as nc:
+            nc.createDimension('x', 3)
+            v = nc.createVariable('fill', 'i2', ('x',), fill_value=-999)
+            v.scale_factor = 0.1
+            nc.createVariable('default', 'f4', ('x',))
+            v = nc.createVariable('missing', 'i2', ('x',))
+            v.missing_value = np.int16(-1)
+            nc.set_auto_scale(False)
+            for v in nc.variables.values():
+                v[:] = data
+            # with masking off, the data is written as it is
+            v = nc.createVariable('raw', 'i2', ('x',), fill_value=-999)
+            v.set_auto_maskandscale(False)
+            v[:] = data
+        expected = {
+            'fill': -999,
+            'default': np.float32(netCDF4.default_fillvals['f4']),
+            'missing': -1,
+            'raw': 2,
+        }
+        with netCDF4.Dataset(self.file) as nc:
+            nc.set_auto_maskandscale(False)
+            for name, value in expected.items():
+                with self.subTest(variable=name):
+                    assert_array_equal(nc[name][:], [1, value, 3])
+
     def test_unsigned_valid_range(self):
         """mask values outside the valid range if _Unsigned is set (issue #1545)"""
         data = np.array([0, 60, 100, 200], 'u1')

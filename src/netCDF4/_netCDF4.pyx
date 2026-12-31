@@ -5470,9 +5470,12 @@ rename a `Variable` attribute named `oldname` to `newname`."""
 
         return data
 
-    def _pack(self,data):
+    def _pack(self,data,scale=True):
         # pack non-masked values using scale_factor and add_offset
-        if hasattr(self, 'scale_factor') and hasattr(self, 'add_offset'):
+        # (unless scale=False), and fill masked values
+        if not scale:
+            pass
+        elif hasattr(self, 'scale_factor') and hasattr(self, 'add_offset'):
             data = (data - self.add_offset)/self.scale_factor
             if self.dtype.kind in 'iu': data = numpy.around(data)
         elif hasattr(self, 'scale_factor'):
@@ -5758,6 +5761,9 @@ cannot be safely cast to variable data type""" % attname
         if self.scale and self._isprimitive:
             # pack non-masked values using scale_factor and add_offset
             data = self._pack(data)
+        elif self.mask and self._isprimitive and ma.isMA(data):
+            # automatic scaling is off, but masked values still need filling
+            data = self._pack(data,scale=False)
 
         # Fill output array with data chunks.
         for (a,b,c,i) in zip(start, count, stride, put_ind):
