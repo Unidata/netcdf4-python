@@ -1,3 +1,4 @@
+import gc
 import os
 import pathlib
 import subprocess
@@ -84,6 +85,8 @@ class ThreadsTestCase(unittest.TestCase):
             assert_array_equal(nc["data"][i % 100], data_of(0)[i % 100])
 
         self.map(read, range(300))
+        # close the ones that are left, Windows can't delete open files
+        gc.collect()
 
     @unittest.skipUnless(hasattr(os, "fork"), "needs fork")
     def test_fork(self):
