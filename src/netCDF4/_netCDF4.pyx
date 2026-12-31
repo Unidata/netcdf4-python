@@ -5653,6 +5653,8 @@ cannot be safely cast to variable data type""" % attname
                         data = numpy.asarray(data,dtype='S'+repr(self.shape[-1]))
                     else:
                         data = numpy.asarray(data,dtype='U'+repr(self.shape[-1]))
+                elif isinstance(data,(list,tuple)):
+                    data = numpy.array(data)
                 if data.dtype.kind in ['S','U'] and data.dtype.itemsize > 1:
                     # if data is a numpy string array, convert it to an array
                     # of characters with one more dimension.
@@ -6939,17 +6941,28 @@ and shape `a.shape + (N,)`, where N is the length of each string in a."""
            encoding = 'utf-8'
     if n_strlen is None:
         n_strlen = a.dtype.itemsize
+        same_strlen = True
+    else:
+        same_strlen = dtype == 'S' and n_strlen == a.dtype.itemsize
     if encoding in ['none','None','bytes']:
         b = numpy.array(tuple(a.tobytes()),'S1')
-    elif encoding == 'ascii':
+    elif encoding == 'ascii' and same_strlen:
         b = (numpy.array(tuple(a.tobytes().decode(encoding)),dtype+'1')).reshape(a.shape + (n_strlen,))
     else:
         if not a.ndim:
             a = numpy.array([a])
-        bbytes = [text.encode(encoding) for text in a]
-        pad = b'\0' * n_strlen
-        bbytes = [(x + pad)[:n_strlen] for x in bbytes]
-        b = numpy.array([[bb[i:i+1] for i in range(n_strlen)] for bb in bbytes])
+        bbytes = []
+        for text in a.ravel():
+            if dtype == 'S':
+                text = text.decode(encoding)
+            x = text.encode(encoding)
+            if len(x) > n_strlen:
+                # don't cut a multi-byte character in half, the result
+                # could not be decoded.
+                x = x[:n_strlen].decode(encoding,'ignore').encode(encoding)
+            bbytes.append(x[:n_strlen].ljust(n_strlen, b'\0'))
+        b = numpy.array(bbytes,'S%d' % n_strlen).view('S1')
+        b = b.reshape(a.shape + (n_strlen,))
     return b
 
 def chartostring(b,encoding=None):
