@@ -67,7 +67,7 @@ class DirectReadTestCase(unittest.TestCase):
             {"dtype": "f4", "endian": "little"},
         ):
             with self.subTest(**kwargs):
-                data = DATA.astype(kwargs.get("dtype", "i4"))
+                data = DATA.astype(str(kwargs.get("dtype", "i4")))
                 self.write(data, **kwargs)
                 self.check(data)
 
