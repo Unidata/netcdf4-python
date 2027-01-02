@@ -119,7 +119,7 @@ bug fixes, there are a few important changes to the default behaviour to note:
    If auto-masking is turned off (with `set_auto_mask(False)`) a numpy array will always
    be returned.
  * `_FillValue` is no longer treated as a valid_min/valid_max.  This was  too surprising, despite
-   the fact the thet netcdf docs [attribute best practices](https://www.unidata.ucar.edu/software/netcdf/docs/attribute_conventions.html) suggests that
+   the fact the thet netcdf docs [attribute best practices](https://docs.unidata.ucar.edu/nug/current/attribute_conventions.html) suggests that
    clients should to this if `valid_min`, `valid_max` and `valid_range` are not set. 
  * Changed behavior of string attributes so that `nc.stringatt = ['foo','bar']`
    produces an vlen string array attribute in NETCDF4, instead of concatenating
@@ -160,7 +160,7 @@ so that `pip install` works if cython not installed.  Now requires [setuptools](
 version 18.0 or greater.
 
 6/1/2017: Version [1.2.8](https://pypi.python.org/pypi/netCDF4/1.2.8) released.  From Changelog:
- * recognize `_Unsigned` attribute used by [netcdf-java](http://www.unidata.ucar.edu/software/thredds/current/netcdf-java/)
+ * recognize `_Unsigned` attribute used by [netcdf-java](https://docs.unidata.ucar.edu/netcdf-java/current/userguide/)
    to designate unsigned integer data stored with a signed integer type in netcdf-3 
    [issue #656](https://github.com/Unidata/netcdf4-python/issues/656).
  * add Dataset init memory parameter to allow loading a file from memory
