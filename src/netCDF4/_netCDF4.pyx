@@ -7388,6 +7388,7 @@ class _Variable:
         # Fill output array with data chunks.
         # Number of variables making up the MFVariable.Variable.
         nv = len(self._recLen)
+        fill_value = None
         for (start,count,stride,ind) in zip(strt, cnt, strd, put_ind):
             # make sure count=-1 becomes count=1
             count = [abs(cnt) for cnt in count]
@@ -7465,9 +7466,11 @@ class _Variable:
                     # Extract records from the var, and append them to a list
                     # of arrays.
                     dat = Variable.__getitem__(self._recVar[n],tuple(newSlice))
-                    if ma.isMA(dat) and not ismasked:
-                        ismasked=True
-                        fill_value = dat.fill_value
+                    if ma.isMA(dat):
+                        ismasked = True
+                        # An unmasked chunk can have NumPy's default fill value.
+                        if fill_value is None and ma.is_masked(dat):
+                            fill_value = dat.fill_value
                     lstArr.append(dat)
                     first += ((end - first + step - 1) // step) * step
                     if first >= stop:
@@ -7485,6 +7488,10 @@ class _Variable:
                 data[tuple(ind)] = lstArr.squeeze()
             except ValueError:
                 data[tuple(ind)] = lstArr
+
+        # Concatenation and slice assignment do not preserve the fill value.
+        if fill_value is not None:
+            data.set_fill_value(fill_value)
 
         # Remove extra singleton dimensions.
         data = data[tuple(squeeze)]

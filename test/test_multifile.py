@@ -57,6 +57,10 @@ class VariablesTestCase(unittest.TestCase):
         datin = varin[:]
         assert isinstance(data, np.ma.masked_array)
         assert_array_equal(datin.mask,data.mask)
+        assert_array_equal(datin.filled(),data.filled())
+        # The first file contributes no masked records to this slice.
+        f.set_always_mask(True)
+        assert_array_equal(varin[1:12].filled(),data[1:12].filled())
         varin.set_auto_maskandscale(False)
         data2 = data.filled()
         assert varin.long_name == 'phony data'

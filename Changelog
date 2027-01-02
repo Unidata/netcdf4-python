@@ -10,6 +10,8 @@
    when nc_get_vars is not used. They raised an error or selected the wrong elements.
  * Fix InvalidVersion error when using diskless=True with a development version
    of netcdf-c.
+ * Preserve the fill value when reading masked data with MFDataset. Calling
+   filled() could substitute NumPy's default for the file's missing value.
 
  version 1.7.6 (tag v1.7.6rel)
  =============================
